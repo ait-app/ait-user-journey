@@ -64,6 +64,7 @@ AIT_JOURNEY_REAL_AGENT=1 AIT_JOURNEY_PROVIDER=Codex AIT_JOURNEY_MODEL="<模型�
 | J05 | 全部步骤：重名目录被拒，新目录的终端 `pwd`、写入、重启后复查都在界面终端中完成 |
 | J10 | 步骤 1、2、4、5（跳过在终端中执行 `pwd`） |
 | J13 | 全部步骤：原目录和两个新工作树的终端分别核对路径、分支、提交和变更，切换后不串 |
+| J21 | 全部步骤：工作树有未提交修改时归档先弹确认框（系统原生对话框，由 `user.nativeDialogs()` 读取、`answerNativeDialog()` 点击），取消后修改仍在，确认后只收起目标 |
 | J14 | 全部步骤：两轮消息在同一会话，用户在界面终端亲自运行 `sh verify.sh` 看 FAIL/PASS 和退出码 |
 
 新增旅程时，在 `journeys/` 下按文档步骤写 `test.step`，定位元素只用界面上可见的文字和角色。

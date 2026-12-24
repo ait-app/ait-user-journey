@@ -66,8 +66,47 @@ export class AitUser {
     const log = createWriteStream(path.join(this.output, `app-${this.launches}.log`));
     this.app.process().stdout?.pipe(log);
     this.app.process().stderr?.pipe(log);
+    await this.app.evaluate(({ dialog }) => {
+      // Native message boxes are drawn by the OS, outside the page. They are held open here, as a
+      // user would leave them on screen, until the journey reads and answers them.
+      type Box = { title?: string; message: string; detail?: string; buttons: string[]; response?: number };
+      const open: Box[] = [];
+      (globalThis as { journeyDialogs?: Box[] }).journeyDialogs = open;
+      dialog.showMessageBox = (async (first: unknown, second?: unknown) => {
+        const options = (second ?? first) as { title?: string; message: string; detail?: string; buttons?: string[] };
+        const box: Box = {
+          title: options.title,
+          message: options.message,
+          detail: options.detail,
+          buttons: options.buttons ?? ["OK"],
+        };
+        open.push(box);
+        while (box.response === undefined) await new Promise((resolve) => setTimeout(resolve, 100));
+        open.splice(open.indexOf(box), 1);
+        return { response: box.response, checkboxChecked: false };
+      }) as typeof dialog.showMessageBox;
+    });
     this.window = await this.app.firstWindow();
     return this.window;
+  }
+
+  /** The native message boxes on screen, oldest first, as their text and button labels. */
+  async nativeDialogs() {
+    return this.app!.evaluate(() =>
+      ((globalThis as { journeyDialogs?: { title?: string; message: string; detail?: string; buttons: string[] }[] })
+        .journeyDialogs ?? []).map(({ title, message, detail, buttons }) => ({ title, message, detail, buttons })),
+    );
+  }
+
+  /** Clicks a button of the oldest native message box. */
+  async answerNativeDialog(button: string) {
+    const clicked = await this.app!.evaluate((_electron, label) => {
+      const box = (globalThis as { journeyDialogs?: { buttons: string[]; response?: number }[] }).journeyDialogs?.[0];
+      const index = box?.buttons.indexOf(label) ?? -1;
+      if (box && index >= 0) box.response = index;
+      return index >= 0;
+    }, button);
+    if (!clicked) throw new Error(`no native dialog with a "${button}" button: ${JSON.stringify(await this.nativeDialogs())}`);
   }
 
   /** Quits the app as a user does from the window, then waits for it to exit. */
