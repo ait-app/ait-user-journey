@@ -1,0 +1,53 @@
+# 自动化用户旅程
+
+用 Playwright 以新用户身份启动**已发布的 Ait 桌面版**，只通过界面操作，按界面上看到的内容和工作区里的文件验收。不读 Ait 的数据库、日志或私有接口。对应的人工用例见 [journeys/](../journeys/)，判定规则见[测试方案](../TEST_PLAN.md)。
+
+## 运行
+
+需要 Linux、Node 22、Python 3.10+、Git 和 `curl`。无显示器时用 `xvfb-run`。
+
+```sh
+cd e2e
+npm ci
+xvfb-run -a npx playwright test            # 下载并测试最新的 GitHub Release
+AIT_RELEASE=v0.3.27 xvfb-run -a npx playwright test   # 指定版本
+AIT_APP=/path/to/Ait.bin xvfb-run -a npx playwright test   # 使用已解压的桌面版
+```
+
+结果写入仓库根目录已忽略的 `runs/`：
+
+- `runs/journeys-<版本>.md`：每条旅程的 PASS / FAIL、最早偏离步骤，以及“发现”列表；
+- `runs/e2e-report/`：Playwright HTML 报告，含失败截图和步骤；
+- `runs/e2e-results/<用例>/app-*.log`：桌面版输出，供排查。
+
+[Release journeys](../.github/workflows/release-journeys.yml) 工作流在每天的稳定版发布后运行，也可以手动指定版本。结果附在运行页面的摘要和产物里，可作为把该版本推上 COS 前的检查。
+
+## 判定
+
+- **FAIL**：违反旅程文档中的必验结果，例如审批看不出要改哪个文件、写入结果和决定不符。同一旅程的多处问题用 `expect.soft` 一并列出，后续步骤继续执行。
+- **观察**：值得人工判断的体验问题，不让运行失败，例如 Linux 上出现 macOS 才有的文案。用 `observe()` 记录。
+
+每条旅程使用全新的用户目录（`HOME`）和一份 `tools/prepare.py fixture` 生成的样例项目。用户目录里不会出现开发机上已安装的 Agent CLI。
+
+## Agent
+
+默认由脚本替身 [agent/codex](agent/codex) 扮演用户安装的 Codex CLI：Ait 像对真实 CLI 一样以 `codex app-server` 启动它。替身按旅程提示词工作：读取提示中提到的文件并回复内容，记住上次报告的数字，写文件前请求审批，在工作区运行 `sh wait.sh X` 并可被停止。这样失败指向 Ait 本身，每次结果相同，也不需要凭据。
+
+发布前想用真实 Agent 走一遍时，在已登录 Agent CLI 的机器上运行：
+
+```sh
+AIT_JOURNEY_REAL_AGENT=1 AIT_JOURNEY_PROVIDER=Codex AIT_JOURNEY_MODEL="<模型显示名>" xvfb-run -a npx playwright test
+```
+
+真实模型的回复措辞不固定，个别断言可能需要人工复核。
+
+## 已自动化
+
+| 旅程 | 自动化范围 |
+| --- | --- |
+| J01 | 全部步骤（Linux 桌面版） |
+| J02-A / J02-B | 单台桌面完成：从任务总览允许或拒绝写入，核对会话、文件和重启后的状态。换到 Mobile、Web 的接力仍需人工 |
+| J07 | 全部步骤，“终端检查”改为直接检查工作区文件 |
+| J10 | 步骤 1、2、4、5（跳过在终端中执行 `pwd`） |
+
+新增旅程时，在 `journeys/` 下按文档步骤写 `test.step`，定位元素只用界面上可见的文字和角色。

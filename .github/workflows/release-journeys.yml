@@ -1,0 +1,58 @@
+name: Release journeys
+
+# Drives a published Ait desktop release through the automated user journeys in e2e/.
+on:
+  schedule:
+    # Daily stable releases are published around 17:00 UTC; this runs after them.
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag to test, such as v0.3.27, or latest
+        default: latest
+  pull_request:
+    paths:
+      - "e2e/**"
+      - "tools/prepare.py"
+      - "fixtures/**"
+      - ".github/workflows/release-journeys.yml"
+
+concurrency:
+  group: release-journeys-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  journeys:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - run: npm ci
+      - name: Install the desktop app's system libraries
+        run: npx playwright install-deps chromium
+      - run: npm run typecheck
+      - name: Run journeys
+        env:
+          AIT_RELEASE: ${{ inputs.release || 'latest' }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: xvfb-run -a npx playwright test
+      - name: Add the summary to the job page
+        if: always()
+        run: cat ../runs/journeys-*.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: journeys-${{ github.run_id }}
+          path: |
+            runs/journeys-*.md
+            runs/e2e-report
+            runs/e2e-results/**/*.log
+          retention-days: 14

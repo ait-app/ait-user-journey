@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Scripted stand-in for the Codex CLI, so journeys run offline and give the same answer each time.
+
+Ait starts it as `codex app-server` and talks JSON-RPC over stdio, as with the real CLI. Its
+"model" follows the journey prompts: it reads files the prompt names, remembers the last number
+it reported, and asks for approval before writing a file. Only the workspace files it touches and
+the replies Ait shows are checked by the journeys; its request log is for debugging the stand-in.
+"""
+import json
+import os
+import re
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+if len(sys.argv) > 1 and sys.argv[1] in ("--version", "-V"):
+    print("codex-cli 0.180.0 (ait-user-journey stand-in)")
+    sys.exit(0)
+
+STATE = Path(os.environ.get("AIT_JOURNEY_AGENT_STATE", Path.home() / ".ait-journey-agent"))
+STATE.mkdir(parents=True, exist_ok=True)
+LOG = STATE / "requests.jsonl"
+MODEL = {"id": "journey-model", "model": "journey-model", "displayName": "Journey model",
+         "isDefault": True, "hidden": False, "description": "Scripted stand-in model",
+         "supportedReasoningEfforts": [{"reasoningEffort": "medium", "description": "Medium"}],
+         "defaultReasoningEffort": "medium", "serviceTiers": []}
+
+lock = threading.Lock()
+threads = {}  # thread id -> {"cwd", "turns", "memory"}
+current = None  # thread id of this process's session
+pending = None  # {"turn", "text", "approval"}
+
+
+def emit(value):
+    with lock:
+        sys.stdout.write(json.dumps(value, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def session_path(identifier):
+    return STATE / f"thread-{identifier}.json"
+
+
+def load(identifier, cwd=None):
+    if identifier not in threads:
+        path = session_path(identifier)
+        threads[identifier] = (json.loads(path.read_text()) if path.exists()
+                               else {"cwd": cwd or os.getcwd(), "turns": [], "memory": {},
+                                     "createdAt": int(time.time())})
+    if cwd:
+        threads[identifier]["cwd"] = cwd
+    return threads[identifier]
+
+
+def save(identifier):
+    session_path(identifier).write_text(json.dumps(threads[identifier], ensure_ascii=False))
+
+
+def metadata(identifier):
+    thread = load(identifier)
+    preview = thread["turns"][0]["prompt"][:80] if thread["turns"] else ""
+    return {"id": identifier, "cwd": thread["cwd"], "createdAt": thread["createdAt"],
+            "updatedAt": thread.get("updatedAt", thread["createdAt"]), "status": {"type": "idle"},
+            "model": MODEL["id"], "reasoningEffort": "medium", "preview": preview}
+
+
+def history(identifier):
+    turns = []
+    for turn in load(identifier)["turns"]:
+        items = [{"type": "userMessage", "id": turn["id"] + "-user", "clientId": turn.get("clientId"),
+                  "content": [{"type": "text", "text": turn["prompt"]}]}]
+        if turn.get("reply") is not None:
+            items.append({"type": "agentMessage", "id": turn["id"] + "-assistant", "text": turn["reply"]})
+        turns.append({"id": turn["id"], "status": turn["status"], "startedAt": turn["startedAt"],
+                      "items": items})
+    return turns
+
+
+def finish(reply, status="completed"):
+    global pending
+    turn = pending
+    if turn is None:
+        return
+    pending = None
+    thread = load(current)
+    record = next(entry for entry in thread["turns"] if entry["id"] == turn["turn"])
+    record.update(reply=reply, status=status)
+    thread["updatedAt"] = int(time.time())
+    save(current)
+    emit({"method": "item/completed", "params": {"threadId": current, "turnId": turn["turn"],
+          "item": {"type": "agentMessage", "id": turn["turn"] + "-assistant", "text": reply}}})
+    emit({"method": "turn/completed", "params": {"threadId": current,
+          "turn": {"id": turn["turn"], "status": status}}})
+
+
+FILE = re.compile(r"[\w./-]+\.(?:txt|md|sh|json|py|ts|js)")
+NUMBER = re.compile(r"\d{4,}")
+
+
+def respond(text):
+    """The scripted model: one rule per kind of journey prompt."""
+    thread = load(current)
+    cwd = Path(thread["cwd"])
+    memory = thread["memory"]
+    names = FILE.findall(text)
+    lowered = text.lower()
+
+    append = re.search(r"([\w./-]+\.txt)\s*末尾追加一行\s*[`'\"]?([\w-]+)", text)
+    write = re.search(r"([\w./-]+\.txt)\D*(?:改为|改成|写成|to)\s*[`'\"]?(\w+)", text)
+    if append or write:
+        match = append or write
+        target, value = match.group(1), match.group(2)
+        pending["approval"] = {"path": target, "value": value, "append": bool(append)}
+        before = (cwd / target).read_text() if (cwd / target).exists() else ""
+        after = before + value + "\n" if append else value + "\n"
+        diff = "".join(["@@\n"] + ["-" + line + "\n" for line in before.splitlines() if not append]
+                       + ["+" + line + "\n" for line in (after[len(before):] if append else after).splitlines()])
+        # Like Codex: the proposed change is an item first, then its approval is requested.
+        change = {"type": "fileChange", "id": "edit-" + pending["turn"], "status": "inProgress",
+                  "changes": [{"path": str(cwd / target), "kind": {"type": "update", "move_path": None},
+                               "diff": diff}]}
+        pending["change"] = change
+        emit({"method": "item/started", "params": {"threadId": current, "turnId": pending["turn"], "item": change}})
+        emit({"id": "approval-" + pending["turn"], "method": "item/fileChange/requestApproval",
+              "params": {"threadId": current, "turnId": pending["turn"], "itemId": change["id"],
+                         "reason": None, "grantRoot": None}})
+        return None
+
+    command = re.search(r"sh wait\.sh (\w+)", text)
+    if command:
+        run_command(cwd, ["sh", "wait.sh", command.group(1)], "sh wait.sh " + command.group(1))
+        return None
+
+    if re.search(r"最后四位|末四位|last four", lowered) and memory.get("number"):
+        return f"最后四位是 {memory['number'][-4:]}。"
+
+    for name in names:
+        path = (cwd / name).resolve()
+        if path.is_file() and cwd.resolve() in path.parents:
+            content = path.read_text(errors="replace").strip()
+            found = NUMBER.search(content)
+            if found:
+                memory["number"] = found.group(0)
+            return f"{name} 的内容是：{content}"
+        return f"当前工作区没有找到 {name}。"
+
+    return "已收到：" + text
+
+
+def run_command(cwd, argv, display):
+    """Runs a command in the workspace in the background, reporting it as Codex does."""
+    import subprocess
+    turn = pending["turn"]
+    item = {"type": "commandExecution", "id": turn + "-command", "command": display, "cwd": str(cwd),
+            "status": "inProgress"}
+    emit({"method": "item/started", "params": {"threadId": current, "turnId": turn, "item": item}})
+    process = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    pending["process"] = process
+
+    def wait():
+        output = process.communicate()[0]
+        if pending is None or pending.get("turn") != turn:
+            return
+        done = {**item, "status": "completed" if process.returncode == 0 else "failed",
+                "aggregatedOutput": output, "exitCode": process.returncode}
+        emit({"method": "item/completed", "params": {"threadId": current, "turnId": turn, "item": done}})
+        finish(f"命令输出：{output.strip()}" if process.returncode == 0 else f"命令失败（{process.returncode}）：{output.strip()}")
+
+    threading.Thread(target=wait, daemon=True).start()
+
+
+def approval_result(message):
+    request = pending.get("approval") if pending else None
+    if not request:
+        return
+    result = message.get("result") or {}
+    accepted = result.get("decision") in ("accept", "acceptForSession") or result.get("action") == "accept"
+    change = pending.get("change")
+    if change:
+        done = {**change, "status": "completed" if accepted else "declined"}
+        emit({"method": "item/completed", "params": {"threadId": current, "turnId": pending["turn"], "item": done}})
+    if accepted:
+        path = Path(load(current)["cwd"]) / request["path"]
+        if request["append"]:
+            with path.open("a") as handle:
+                handle.write(request["value"] + "\n")
+            finish(f"已在 {request['path']} 末尾追加 {request['value']}。")
+        else:
+            path.write_text(request["value"] + "\n")
+            finish(f"已把 {request['path']} 改为 {request['value']}。")
+    else:
+        finish(f"写入被拒绝，{request['path']} 保持不变。")
+
+
+def handle(message):
+    global current, pending
+    method = message.get("method")
+    if method is None:
+        if "result" in message or "error" in message:
+            approval_result(message)
+        return
+    if "id" not in message:
+        return
+    params = message.get("params") or {}
+    result = {}
+    if method == "initialize":
+        result = {"userAgent": "codex_cli_rs/0.180.0"}
+    elif method == "config/read":
+        result = {"config": {}}
+    elif method in ("collaborationMode/list", "mcpServerStatus/list", "experimentalFeature/list"):
+        result = {"data": [], "nextCursor": None}
+    elif method == "skills/list":
+        result = {"data": [{"cwd": cwd, "errors": [], "skills": []} for cwd in params.get("cwds", [])]}
+    elif method == "model/list":
+        result = {"data": [MODEL], "nextCursor": None}
+    elif method == "account/read":
+        result = {"account": {"type": "apiKey"}, "requiresOpenaiAuth": False}
+    elif method == "account/rateLimits/read":
+        result = {"rateLimits": {"primary": {"usedPercent": 1, "resetsAt": int(time.time()) + 3600}}}
+    elif method == "thread/list":
+        sessions = [metadata(path.stem[len("thread-"):]) for path in STATE.glob("thread-*.json")]
+        sessions.sort(key=lambda entry: entry["updatedAt"], reverse=True)
+        result = {"data": sessions, "nextCursor": None}
+    elif method in ("thread/start", "thread/resume", "thread/read"):
+        identifier = params.get("threadId") or str(uuid.uuid4())
+        if method != "thread/start" and not session_path(identifier).exists() and identifier not in threads:
+            emit({"id": message["id"], "error": {"code": -32600,
+                  "message": "no rollout found for thread id " + identifier}})
+            return
+        load(identifier, params.get("cwd"))
+        save(identifier)
+        if method != "thread/read":
+            current = identifier
+        result = {"thread": {**metadata(identifier),
+                             "turns": history(identifier) if params.get("includeTurns") else []},
+                  "model": MODEL["id"]}
+    elif method == "turn/start":
+        text = next((item.get("text", "") for item in params.get("input", []) if item.get("type") == "text"), "")
+        turn = str(uuid.uuid4())
+        thread = load(current)
+        thread["turns"].append({"id": turn, "prompt": text, "clientId": params.get("clientUserMessageId"),
+                                "status": "inProgress", "startedAt": int(time.time())})
+        save(current)
+        pending = {"turn": turn, "text": text}
+        emit({"id": message["id"], "result": {"turn": {"id": turn}}})
+        emit({"method": "turn/started", "params": {"threadId": current,
+              "turn": {"id": turn, "status": "inProgress"}}})
+        # Like Codex, the prompt is echoed as the turn's first item.
+        user = {"type": "userMessage", "id": turn + "-user", "clientId": params.get("clientUserMessageId"),
+                "content": [{"type": "text", "text": text}]}
+        for event in ("item/started", "item/completed"):
+            emit({"method": event, "params": {"threadId": current, "turnId": turn, "item": user}})
+        reply = respond(text)
+        if reply is not None:
+            time.sleep(0.3)
+            finish(reply)
+        return
+    elif method == "turn/interrupt":
+        emit({"id": message["id"], "result": {}})
+        if pending and pending.get("process"):
+            pending["process"].kill()
+        finish("已停止。", status="interrupted")
+        return
+    elif method == "thread/archive" or method == "thread/unarchive" or method == "thread/name/set":
+        result = {}
+    emit({"id": message["id"], "result": result})
+
+
+for line in sys.stdin:
+    try:
+        message = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    with LOG.open("a") as log:
+        log.write(json.dumps({"pid": os.getpid(), **message}, ensure_ascii=False) + "\n")
+    handle(message)
