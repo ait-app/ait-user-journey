@@ -197,14 +197,18 @@ export function botTaskRow(window: Page, title: string) {
 
 /** Opens the Bot's task list with the recently closed tasks shown. Escape closes it. */
 export async function openBotTasks(window: Page) {
-  await window.getByRole("button", { name: /^Bot tasks:/ }).click();
-  // The list ends with a toggle for the recently closed tasks, which stays as last left.
+  const chip = window.getByRole("button", { name: /^Bot tasks:/ });
+  // The list ends with a toggle for the recently closed tasks, which stays as last left. The
+  // chip re-renders as tasks change, which can close the list under a click: retry until shown.
   const show = window.getByText("Show recently closed");
   const hide = window.getByText("Hide closed tasks");
-  await show.or(hide).first().waitFor();
-  if (await show.isVisible()) await show.click();
-  await hide.waitFor();
-  await window.getByText("Recently closed", { exact: true }).waitFor();
+  await expect(async () => {
+    if ((await chip.getAttribute("aria-expanded")) !== "true") await chip.click();
+    await show.or(hide).first().waitFor({ timeout: 5_000 });
+    if (await show.isVisible()) await show.click();
+    await hide.waitFor({ timeout: 5_000 });
+    await window.getByText("Recently closed", { exact: true }).waitFor({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
 }
 
 /** How many tasks, open or recently closed, the Bot lists under this title. */

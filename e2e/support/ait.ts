@@ -133,8 +133,21 @@ export class AitUser {
     if (child.exitCode !== null) return;
     const exited = new Promise((resolve) => child.once("exit", resolve));
     await app.evaluate(({ app }) => app.quit()).catch(() => undefined);
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 30_000))]);
-    if (child.exitCode === null) await app.close();
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    await Promise.race([exited, wait(30_000)]);
+    // Let Playwright release the app too; with a kept host its output never ends, so don't wait on it.
+    await Promise.race([app.close().catch(() => undefined), wait(child.exitCode === null ? 60_000 : 5_000)]);
+    // The next launch shares this user's profile: start it only once the old app is really gone.
+    const alive = () => {
+      try {
+        process.kill(child.pid!, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 100 && alive(); i++) await wait(100);
+    await wait(1_000);
   }
 
   async relaunch() {
