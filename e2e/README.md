@@ -1,6 +1,6 @@
 # 自动化用户旅程
 
-用 Playwright 以新用户身份启动**已发布的 Ait 桌面版**，只通过界面操作，按界面上看到的内容和工作区里的文件验收。不读 Ait 的数据库、日志或私有接口。对应的人工用例见 [journeys/](../journeys/)，判定规则见[测试方案](../TEST_PLAN.md)。
+用 Playwright 以新用户身份启动 **Ait 桌面版**（默认从 ait-app/ait main 构建，也可以测试已发布版本），只通过界面操作，按界面上看到的内容和工作区里的文件验收。不读 Ait 的数据库、日志或私有接口。对应的人工用例见 [journeys/](../journeys/)，判定规则见[测试方案](../TEST_PLAN.md)。
 
 ## 运行
 
@@ -9,9 +9,22 @@
 ```sh
 cd e2e
 npm ci
-xvfb-run -a npx playwright test            # 下载并测试最新的 GitHub Release
-AIT_RELEASE=v0.3.27 xvfb-run -a npx playwright test   # 指定版本
-AIT_APP=/path/to/Ait.bin xvfb-run -a npx playwright test   # 使用已解压的桌面版
+AIT_APP=/path/to/linux-unpacked/Ait.bin xvfb-run -a npx playwright test   # 测试自己构建的桌面版
+AIT_RELEASE=v0.3.27 xvfb-run -a npx playwright test   # 下载并测试指定的 GitHub Release
+xvfb-run -a npx playwright test            # 不设置时下载最新的 GitHub Release
+```
+
+从 ait 源码构建桌面版（与 [Journeys](../.github/workflows/release-journeys.yml) 工作流相同，需要 Rust 和 Node 26）：
+
+```sh
+cd ait
+cargo build --locked -p daemon --bin aitd
+npm ci && npm run build:desktop-assets
+cd apps/desktop
+AITD_BIN=../../target/debug/aitd node scripts/prepare-daemon.mjs
+npm run build:main
+npm exec -- electron-builder --config electron-builder.yml --linux dir --x64 --publish never
+# 桌面版位于 apps/desktop/release/linux-unpacked/Ait.bin
 ```
 
 结果写入仓库根目录已忽略的 `runs/`：
@@ -20,7 +33,7 @@ AIT_APP=/path/to/Ait.bin xvfb-run -a npx playwright test   # 使用已解压的�
 - `runs/e2e-report/`：Playwright HTML 报告，含失败截图和步骤；
 - `runs/e2e-results/<用例>/app-*.log`：桌面版输出，供排查。
 
-[Release journeys](../.github/workflows/release-journeys.yml) 工作流在每天的稳定版发布后运行，也可以手动指定版本。结果附在运行页面的摘要和产物里，可作为把该版本推上 COS 前的检查。
+[Journeys](../.github/workflows/release-journeys.yml) 工作流每天 19:00 UTC 从 ait main 构建桌面版并运行全部旅程；手动运行时可以指定 ait 的分支或提交，或用 `release:<tag>` 测试已发布版本。结果附在运行页面的摘要和产物里。
 
 ## 判定
 
