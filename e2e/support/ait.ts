@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, test as base, type ElectronApplication, type Page, type TestInfo } from "@playwright/test";
 
@@ -87,9 +88,13 @@ export class AitUser {
     return execFileSync("git", ["status", "--short"], { cwd: directory }).toString().trim();
   }
 
-  /** A fresh Git sample project from the repository's fixture tool. */
+  /**
+   * A fresh Git sample project from the repository's fixture tool. It lives in the system's
+   * temporary directory, outside this checkout, so it is not inside another Git repository.
+   */
   demo(): Demo {
-    const parent = execFileSync("python3", [path.join(REPO, "tools/prepare.py"), "fixture", "--parent", this.output])
+    const root = mkdtempSync(path.join(tmpdir(), "ait-journey-"));
+    const parent = execFileSync("python3", [path.join(REPO, "tools/prepare.py"), "fixture", "--parent", root])
       .toString()
       .trim()
       .split("\n")
@@ -101,7 +106,8 @@ export class AitUser {
 
 export const test = base.extend<{ user: AitUser }>({
   user: async ({}, use, testInfo) => {
-    const user = new AitUser(testInfo.outputPath("home"), testInfo.outputPath());
+    // A short home keeps paths such as worktrees on one terminal line, as on a real machine.
+    const user = new AitUser(path.join(mkdtempSync(path.join(tmpdir(), "ait-journey-home-")), "home"), testInfo.outputPath());
     await use(user);
     if (user.app && testInfo.status !== testInfo.expectedStatus) {
       await testInfo.attach("last-screen", {

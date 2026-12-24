@@ -108,7 +108,7 @@ def respond(text):
     lowered = text.lower()
 
     append = re.search(r"([\w./-]+\.txt)\s*末尾追加一行\s*[`'\"]?([\w-]+)", text)
-    write = re.search(r"([\w./-]+\.txt)\D*(?:改为|改成|写成|to)\s*[`'\"]?(\w+)", text)
+    write = re.search(r"([\w./-]+\.txt)\D*?(?:(?:替换|改|写)(?:成|为)(?:一行)?|仅?包含一行|to)\s*[`'\"]?(\w+)", text)
     if append or write:
         match = append or write
         target, value = match.group(1), match.group(2)

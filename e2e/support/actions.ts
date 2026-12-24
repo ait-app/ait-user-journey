@@ -50,3 +50,66 @@ export const DEFAULT_AGENT = {
   provider: process.env.AIT_JOURNEY_PROVIDER ?? "Codex",
   model: process.env.AIT_JOURNEY_MODEL ?? "Journey model",
 };
+
+/** Opens the "New workspace" page from the sidebar. */
+export async function newWorkspace(window: Page) {
+  await window.getByRole("button", { name: "New workspace", exact: true }).first().click();
+  await expect(window.getByRole("button", { name: "Workspace isolation" })).toBeVisible();
+}
+
+/** On the "New workspace" page: picks the isolation (Local, New worktree, ...) and launches a terminal. */
+export async function launchTerminalWorkspace(window: Page, isolation = "Local") {
+  if (isolation !== "Local") {
+    await window.getByRole("button", { name: "Workspace isolation" }).click();
+    await window.getByText(isolation, { exact: true }).last().click();
+    await expect(window.getByRole("button", { name: "Workspace isolation" })).toContainText(isolation);
+  }
+  await window.getByRole("button", { name: "Choose what to launch" }).click();
+  // The launch menu's items are not exposed as buttons, so they are found by their visible text.
+  await window.getByText("Terminal", { exact: true }).last().click();
+  await window.getByRole("button", { name: "Launch", exact: true }).click();
+  // A new worktree is set up before its terminal starts.
+  await expect(terminalScreen(window)).toBeVisible({ timeout: 150_000 });
+}
+
+/** The visible terminal's screen, as rendered text. */
+export function terminalScreen(window: Page) {
+  return window.locator(".xterm-rows:visible").last();
+}
+
+let commands = 0;
+
+/**
+ * Types a command into the visible terminal, as a user would, and returns what it printed and
+ * its exit code, read back from the screen.
+ */
+export async function runInTerminal(window: Page, command: string) {
+  const id = `${Date.now().toString(36)}${(commands += 1)}`;
+  const screen = terminalScreen(window);
+  // Focus the terminal the way a user does, by clicking into it.
+  await window.locator(".xterm:visible").last().click({ position: { x: 40, y: 20 } });
+  await window.keyboard.type(`echo BEGIN-${id}; ${command}; echo END-${id}-$?\n`);
+  const end = new RegExp(`\\nEND-${id}-(\\d+)`);
+  let text = "";
+  await expect
+    .poll(async () => {
+      text = await screen.innerText();
+      return end.test(text);
+    }, { timeout: 60_000, message: `terminal finished: ${command}` })
+    .toBe(true);
+  const begin = text.lastIndexOf(`\nBEGIN-${id}`);
+  const match = text.slice(begin).match(end)!;
+  const output = text
+    .slice(begin + `\nBEGIN-${id}`.length, begin + match.index!)
+    .replace(/\u00a0/g, " ")
+    .trim();
+  return { output, code: Number(match[1]) };
+}
+
+/** In an open workspace: New tab → Terminal. */
+export async function openTerminalTab(window: Page) {
+  // A restored tab can also be titled "New tab"; the menu button is the one that expands.
+  await window.getByRole("button", { name: "New tab", expanded: false }).click();
+  await window.getByRole("menuitem", { name: /^Terminal\b/ }).click();
+  await expect(terminalScreen(window)).toBeVisible({ timeout: 60_000 });
+}
