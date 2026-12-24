@@ -19,14 +19,16 @@ export async function chooseModel(window: Page, provider: string, model: string)
   await window.getByRole("button", { name: /^Select model/ }).click();
   const dialog = window.getByRole("dialog");
   const providerButton = dialog.getByRole("button", { name: new RegExp(`^${provider}\\b`) });
+  const modelButton = dialog.getByRole("button", { name: new RegExp(`^${model}\\b`) });
+  // With one provider installed, the picker opens straight on that provider's models.
   try {
-    await providerButton.waitFor({ timeout: 30_000 });
+    await providerButton.or(modelButton).first().waitFor({ timeout: 60_000 });
   } catch {
     // Say what the picker offered instead, so a missing Agent is diagnosable from the log.
-    throw new Error(`model picker has no ${provider} provider; it shows: ${await dialog.innerText()}`);
+    throw new Error(`model picker shows neither ${provider} nor ${model}: ${await dialog.innerText()}`);
   }
-  await providerButton.click();
-  await dialog.getByRole("button", { name: new RegExp(`^${model}\\b`) }).click();
+  if (!(await modelButton.isVisible())) await providerButton.click();
+  await modelButton.click();
   await expect(window.getByRole("button", { name: `Select model (${model})` })).toBeVisible();
 }
 
