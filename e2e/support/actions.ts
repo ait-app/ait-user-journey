@@ -57,6 +57,16 @@ export async function newWorkspace(window: Page) {
   await expect(window.getByRole("button", { name: "Workspace isolation" })).toBeVisible();
 }
 
+/** On the "New workspace" page: switches what Create launches (Chat, Terminal, ...). */
+export async function chooseLaunch(window: Page, kind: string) {
+  const selector = window.getByRole("button", { name: "Choose what to launch" });
+  if ((await selector.innerText()).trim() === kind) return;
+  await selector.click();
+  // The launch menu's items are not exposed as buttons, so they are found by their visible text.
+  await window.getByText(kind, { exact: true }).last().click();
+  await expect(selector).toContainText(kind);
+}
+
 /** On the "New workspace" page: picks the isolation (Local, New worktree, ...) and launches a terminal. */
 export async function launchTerminalWorkspace(window: Page, isolation = "Local") {
   if (isolation !== "Local") {
@@ -64,9 +74,7 @@ export async function launchTerminalWorkspace(window: Page, isolation = "Local")
     await window.getByText(isolation, { exact: true }).last().click();
     await expect(window.getByRole("button", { name: "Workspace isolation" })).toContainText(isolation);
   }
-  await window.getByRole("button", { name: "Choose what to launch" }).click();
-  // The launch menu's items are not exposed as buttons, so they are found by their visible text.
-  await window.getByText("Terminal", { exact: true }).last().click();
+  await chooseLaunch(window, "Terminal");
   await window.getByRole("button", { name: "Launch", exact: true }).click();
   // A new worktree is set up before its terminal starts.
   await expect(terminalScreen(window)).toBeVisible({ timeout: 150_000 });

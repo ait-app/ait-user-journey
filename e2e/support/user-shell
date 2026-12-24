@@ -1,0 +1,5 @@
+#!/bin/sh
+# The journey user's login shell. Ait reads the login shell's environment at start-up; this one
+# has no system or user profile, so the user's PATH is exactly the one the journey gives them,
+# whatever the machine running the journeys has installed.
+exec /bin/bash --noprofile --norc "$@"

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, test as base, type ElectronApplication, type Page, type TestInfo } from "@playwright/test";
@@ -15,14 +15,14 @@ const AGENT_CLIS = ["claude", "codex", "opencode", "gemini", "agy", "pi", "qwen"
 // are always kept, even where a runner image also installs an Agent CLI there.
 const SYSTEM_DIRS = new Set(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
 
-function userPath(realAgent: boolean) {
+function userPath(realAgent: boolean, standIn: boolean) {
   const entries = (process.env.PATH ?? "").split(path.delimiter);
   const kept = entries.filter(
     (entry) => realAgent || SYSTEM_DIRS.has(entry) || !AGENT_CLIS.some((name) => existsSync(path.join(entry, name))),
   );
   const dropped = entries.filter((entry) => !kept.includes(entry));
   if (dropped.length) console.log(`[user] PATH without Agent CLI directories: ${dropped.join(", ")}`);
-  return (realAgent ? kept : [STAND_IN, ...kept]).join(path.delimiter);
+  return (realAgent || !standIn ? kept : [STAND_IN, ...kept]).join(path.delimiter);
 }
 
 export type Demo = { parent: string; demo: string; marker: string };
@@ -32,6 +32,7 @@ export class AitUser {
   app: ElectronApplication | undefined;
   window!: Page;
   private launches = 0;
+  private agent = true;
 
   constructor(
     readonly home: string,
@@ -40,8 +41,13 @@ export class AitUser {
     mkdirSync(home, { recursive: true });
   }
 
-  async launch() {
+  /**
+   * Starts the app. `agent: false` starts it for a user who has not installed any Agent CLI yet;
+   * `installAgent()` installs one later.
+   */
+  async launch({ agent = true }: { agent?: boolean } = {}) {
     this.launches += 1;
+    this.agent = agent;
     const realAgent = process.env.AIT_JOURNEY_REAL_AGENT === "1";
     this.app = await _electron.launch({
       executablePath: process.env.AIT_APP!,
@@ -58,7 +64,9 @@ export class AitUser {
         LANG: process.env.AIT_JOURNEY_LANG ?? "C.UTF-8",
         LC_ALL: process.env.AIT_JOURNEY_LANG ?? "C.UTF-8",
         // The scripted stand-in plays the user's Codex CLI unless a real Agent is requested.
-        PATH: userPath(realAgent),
+        // ~/.local/bin is where the user installs command-line tools themselves.
+        PATH: [path.join(this.home, ".local/bin"), userPath(realAgent, agent)].join(path.delimiter),
+        SHELL: path.resolve(import.meta.dirname, "user-shell"),
         AIT_JOURNEY_AGENT_STATE: path.join(this.home, ".journey-agent"),
       },
       timeout: 90_000,
@@ -119,7 +127,15 @@ export class AitUser {
 
   async relaunch() {
     await this.quit();
-    return this.launch();
+    return this.launch({ agent: this.agent });
+  }
+
+  /** Installs the scripted Codex CLI in the user's ~/.local/bin, as the user would install it. */
+  installAgent() {
+    const bin = path.join(this.home, ".local/bin");
+    mkdirSync(bin, { recursive: true });
+    copyFileSync(path.join(STAND_IN, "codex"), path.join(bin, "codex"));
+    chmodSync(path.join(bin, "codex"), 0o755);
   }
 
   /** `git status --short` of a project, as the user would check it in a terminal. */

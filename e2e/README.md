@@ -40,6 +40,8 @@ npm exec -- electron-builder --config electron-builder.yml --linux dir --x64 --p
 - **FAIL**：违反旅程文档中的必验结果，例如审批看不出要改哪个文件、写入结果和决定不符。同一旅程的多处问题用 `expect.soft` 一并列出，后续步骤继续执行。
 - **观察**：值得人工判断的体验问题，不让运行失败，例如 Linux 上出现 macOS 才有的文案。用 `observe()` 记录。
 
+Ait 启动时读取登录 shell 的环境。旅程用户的登录 shell 是 [support/user-shell](support/user-shell)：不读系统和个人 profile，PATH 就是旅程给的那一份，不受跑测试的机器上装了什么影响。
+
 每条旅程使用全新的用户目录（`HOME`）和一份 `tools/prepare.py fixture` 生成的样例项目，两者都在系统临时目录下：样例不在本仓库的 Git 检出里，工作树路径也不会长到在终端里折行。终端输出通过界面上的终端读取（`runInTerminal`），和用户看到的一致。用户目录里不会出现开发机上已安装的 Agent CLI。
 
 ## Agent
@@ -60,6 +62,7 @@ AIT_JOURNEY_REAL_AGENT=1 AIT_JOURNEY_PROVIDER=Codex AIT_JOURNEY_MODEL="<模型�
 | --- | --- |
 | J01 | 全部步骤（Linux 桌面版） |
 | J02-A / J02-B | 单台桌面完成：从任务总览允许或拒绝写入，核对会话、文件和重启后的状态。换到 Mobile、Web 的接力仍需人工 |
+| J06 | 全部步骤：用户起初没有任何 Agent CLI（`user.launch({ agent: false })`），之后把替身装进 `~/.local/bin`（`user.installAgent()`），在 设置 → Providers 刷新后回到原项目 |
 | J07 | 全部步骤，“终端检查”改为直接检查工作区文件 |
 | J05 | 全部步骤：重名目录被拒，新目录的终端 `pwd`、写入、重启后复查都在界面终端中完成 |
 | J10 | 步骤 1、2、4、5（跳过在终端中执行 `pwd`） |
