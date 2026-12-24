@@ -44,6 +44,12 @@ jobs:
           AIT_RELEASE: ${{ inputs.release || 'latest' }}
           GITHUB_TOKEN: ${{ github.token }}
         run: xvfb-run -a npx playwright test
+      - name: Show app logs of failed journeys
+        if: failure()
+        run: |
+          for log in ../runs/e2e-results/*/app-*.log; do
+            echo "::group::$log"; tail -n 60 "$log"; echo "::endgroup::"
+          done
       - name: Add the summary to the job page
         if: always()
         run: cat ../runs/journeys-*.md >> "$GITHUB_STEP_SUMMARY" || true

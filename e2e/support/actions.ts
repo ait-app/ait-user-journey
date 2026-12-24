@@ -18,7 +18,14 @@ export async function addProjectBySearch(window: Page, directory: string) {
 export async function chooseModel(window: Page, provider: string, model: string) {
   await window.getByRole("button", { name: /^Select model/ }).click();
   const dialog = window.getByRole("dialog");
-  await dialog.getByRole("button", { name: new RegExp(`^${provider}\\b`) }).click();
+  const providerButton = dialog.getByRole("button", { name: new RegExp(`^${provider}\\b`) });
+  try {
+    await providerButton.waitFor({ timeout: 30_000 });
+  } catch {
+    // Say what the picker offered instead, so a missing Agent is diagnosable from the log.
+    throw new Error(`model picker has no ${provider} provider; it shows: ${await dialog.innerText()}`);
+  }
+  await providerButton.click();
   await dialog.getByRole("button", { name: new RegExp(`^${model}\\b`) }).click();
   await expect(window.getByRole("button", { name: `Select model (${model})` })).toBeVisible();
 }

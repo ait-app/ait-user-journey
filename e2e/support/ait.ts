@@ -10,11 +10,18 @@ const STAND_IN = path.resolve(import.meta.dirname, "../agent");
 // Agent the journey gives them, so these directories are left off the app's PATH.
 const AGENT_CLIS = ["claude", "codex", "opencode", "gemini", "agy", "pi", "qwen", "kimi"];
 
+// System directories hold the tools the app and the stand-in need (python3, git, sh), so they
+// are always kept, even where a runner image also installs an Agent CLI there.
+const SYSTEM_DIRS = new Set(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
+
 function userPath(realAgent: boolean) {
-  const system = (process.env.PATH ?? "")
-    .split(path.delimiter)
-    .filter((entry) => realAgent || !AGENT_CLIS.some((name) => existsSync(path.join(entry, name))));
-  return (realAgent ? system : [STAND_IN, ...system]).join(path.delimiter);
+  const entries = (process.env.PATH ?? "").split(path.delimiter);
+  const kept = entries.filter(
+    (entry) => realAgent || SYSTEM_DIRS.has(entry) || !AGENT_CLIS.some((name) => existsSync(path.join(entry, name))),
+  );
+  const dropped = entries.filter((entry) => !kept.includes(entry));
+  if (dropped.length) console.log(`[user] PATH without Agent CLI directories: ${dropped.join(", ")}`);
+  return (realAgent ? kept : [STAND_IN, ...kept]).join(path.delimiter);
 }
 
 export type Demo = { parent: string; demo: string; marker: string };
