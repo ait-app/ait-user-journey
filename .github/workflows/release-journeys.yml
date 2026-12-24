@@ -27,7 +27,7 @@ env:
 jobs:
   journeys:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Check out Ait

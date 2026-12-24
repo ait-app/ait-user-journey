@@ -2,11 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/ait";
-import { addProjectBySearch, launchTerminalWorkspace, newWorkspace, openTerminalTab, runInTerminal } from "../support/actions";
-
-function workspaceRow(window: Page, name: string) {
-  return window.getByRole("group", { name: "demo" }).getByRole("button", { name: new RegExp(`^${name}\\b`) });
-}
+import { addProjectBySearch, launchTerminalWorkspace, newWorkspace, openTerminalTab, runInTerminal, workspaceRow } from "../support/actions";
 
 async function chooseArchive(window: Page) {
   await window.getByRole("button", { name: "Workspace actions" }).click();

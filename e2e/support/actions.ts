@@ -121,3 +121,97 @@ export async function openTerminalTab(window: Page) {
   await window.getByRole("menuitem", { name: /^Terminal\b/ }).click();
   await expect(terminalScreen(window)).toBeVisible({ timeout: 60_000 });
 }
+
+/** Settings → About: turns on "Experimental features", which shows Bots. */
+export async function enableExperimentalFeatures(window: Page) {
+  await window.getByRole("button", { name: "Settings", exact: true }).click();
+  await window.getByText("About", { exact: true }).first().click();
+  const toggle = window.getByRole("switch", { name: /Experimental/i });
+  if ((await toggle.getAttribute("aria-checked")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await window.getByText("Back", { exact: true }).click();
+}
+
+/** Opens the current workspace's settings from its New tab menu. */
+export async function openWorkspaceSettings(window: Page) {
+  // The workspace has one settings tab; the menu offers it only while it is closed.
+  const tab = window.getByRole("button", { name: "Workspace settings", exact: true });
+  if (await tab.isVisible()) return tab.click();
+  await window.getByRole("button", { name: "New tab", expanded: false }).click();
+  await window.getByRole("menuitem", { name: /^Workspace settings/ }).click();
+}
+
+/** A select in a settings form: opens it and picks an option, which may be offscreen in its list. */
+async function pick(window: Page, field: RegExp | string, option: RegExp) {
+  await window.getByRole("button", { name: field }).last().click();
+  await window.getByRole("dialog").getByRole("button", { name: option }).last().dispatchEvent("click");
+}
+
+/**
+ * Workspace settings → Enable Bot, with the journey model, and one Agent the Bot may start
+ * (the same model, in the given permission mode). Ends on the Bot's conversation.
+ */
+export async function setUpBot(window: Page, permissionMode: RegExp = /^Auto-review/) {
+  await openWorkspaceSettings(window);
+  await window.getByRole("switch", { name: "Enable Bot" }).click();
+  await pick(window, /^Model \(/, new RegExp(`^${DEFAULT_AGENT.model}`));
+  await window.getByRole("button", { name: "Add agent" }).click();
+  await pick(window, "Provider (Select)", new RegExp(`^${DEFAULT_AGENT.provider}`));
+  await pick(window, "Model (Select)", new RegExp(`^${DEFAULT_AGENT.model}`));
+  await pick(window, "Reasoning (Select)", /^Medium/);
+  await pick(window, "Permission mode (Select)", permissionMode);
+  await window.getByRole("button", { name: "Add agent", disabled: false }).last().click();
+  await window.getByRole("button", { name: "Set up Bot" }).click();
+  await expect(botComposer(window)).toBeVisible({ timeout: 30_000 });
+}
+
+export function botComposer(window: Page) {
+  return window.getByRole("textbox", { name: "Message agent..." }).filter({ visible: true }).last();
+}
+
+export async function sendToBot(window: Page, message: string) {
+  await botComposer(window).fill(message);
+  await botComposer(window).press("Enter");
+}
+
+/** The sidebar row of a workspace in a project. */
+export function workspaceRow(window: Page, name: string, project = "demo") {
+  return window.getByRole("group", { name: project }).getByRole("button", { name: new RegExp(`^${name}\\b`) });
+}
+
+/** Opens the Bot's own settings from its conversation, and returns to the conversation. */
+export async function openBotSettings(window: Page) {
+  await window.getByRole("button", { name: "Settings" }).last().click();
+  await expect(window.getByRole("switch", { name: "Enable Bot" })).toBeVisible();
+}
+
+export async function openBotConversation(window: Page) {
+  await window.getByRole("button", { name: "Bot", exact: true }).click();
+  await expect(botComposer(window)).toBeVisible();
+}
+
+/** The row of a Bot task in its task list, by the task's title. */
+export function botTaskRow(window: Page, title: string) {
+  return window.getByRole("button", { name: new RegExp(`^${title}, `) });
+}
+
+/** Opens the Bot's task list with the recently closed tasks shown. Escape closes it. */
+export async function openBotTasks(window: Page) {
+  await window.getByRole("button", { name: /^Bot tasks:/ }).click();
+  // The list ends with a toggle for the recently closed tasks, which stays as last left.
+  const show = window.getByText("Show recently closed");
+  const hide = window.getByText("Hide closed tasks");
+  await show.or(hide).first().waitFor();
+  if (await show.isVisible()) await show.click();
+  await hide.waitFor();
+  await window.getByText("Recently closed", { exact: true }).waitFor();
+}
+
+/** How many tasks, open or recently closed, the Bot lists under this title. */
+export async function countBotTasks(window: Page, title: string) {
+  await openBotTasks(window);
+  await window.waitForTimeout(1_000); // let both halves of the list load before counting
+  const count = await botTaskRow(window, title).count();
+  await window.keyboard.press("Escape");
+  return count;
+}

@@ -22,6 +22,7 @@ if len(sys.argv) > 1 and sys.argv[1] in ("--version", "-V"):
 STATE = Path(os.environ.get("AIT_JOURNEY_AGENT_STATE", Path.home() / ".ait-journey-agent"))
 STATE.mkdir(parents=True, exist_ok=True)
 LOG = STATE / "requests.jsonl"
+ASKS_BEFORE_WRITES = os.environ.get("AIT_JOURNEY_AGENT_ASKS", "1") != "0"
 MODEL = {"id": "journey-model", "model": "journey-model", "displayName": "Journey model",
          "isDefault": True, "hidden": False, "description": "Scripted stand-in model",
          "supportedReasoningEfforts": [{"reasoningEffort": "medium", "description": "Medium"}],
@@ -95,6 +96,92 @@ def finish(reply, status="completed"):
           "turn": {"id": turn["turn"], "status": status}}})
 
 
+MCP = {}  # Ait's MCP server for this session, from thread/start: {"url", "headers", "session"}
+
+
+def mcp(tool, arguments):
+    """Calls one of Ait's MCP tools the way a model's tool call would, and returns its result."""
+    import urllib.request
+
+    def post(body):
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                   **MCP["headers"]}
+        if MCP.get("session"):
+            headers["Mcp-Session-Id"] = MCP["session"]
+        request = urllib.request.Request(MCP["url"], data=json.dumps(body).encode(), headers=headers)
+        with urllib.request.urlopen(request, timeout=120) as response:
+            MCP["session"] = response.headers.get("Mcp-Session-Id") or MCP.get("session")
+            raw = response.read().decode()
+        if "id" not in body:
+            return None
+        for chunk in [raw] + [line[5:] for line in raw.splitlines() if line.startswith("data:")]:
+            try:
+                answer = json.loads(chunk)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(answer, dict) and answer.get("id") == body["id"]:
+                return answer
+        raise RuntimeError("no MCP answer: " + raw[:200])
+
+    if not MCP.get("ready"):
+        post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                         "clientInfo": {"name": "journey-stand-in", "version": "1"}}})
+        post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        MCP["ready"] = True
+    answer = post({"jsonrpc": "2.0", "id": int(time.time() * 1000), "method": "tools/call",
+                   "params": {"name": tool, "arguments": arguments}})
+    if "error" in answer:
+        raise RuntimeError(answer["error"].get("message", str(answer["error"])))
+    result = answer["result"]
+    text = "".join(part.get("text", "") for part in result.get("content", []) if part.get("type") == "text")
+    if result.get("isError"):
+        raise RuntimeError(text)
+    if result.get("structuredContent") is not None:
+        return result["structuredContent"]
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return {"text": text}
+
+
+def delegate(text, turn):
+    """A Bot asked to hand work to a new Agent: create it through Ait and report back."""
+    thread = load(current)
+    named = re.search(r"“([^”]+)”", text) or re.search(r"任务\s*([\w-]+)", text)
+    title = named.group(1) if named else "journey task"
+    command = re.search(r"sh wait\.sh (\w+)", text)
+    if command:
+        prompt = f"请在当前工作区执行 sh wait.sh {command.group(1)}，等待真实输出。"
+    else:
+        prompt = "请只读当前工作区根目录的 marker.txt，告诉我文件中的数字。不要修改任何文件。"
+    try:
+        created = mcp("agent_create", {"provider": "codex/" + MODEL["id"], "title": title[:60],
+                                       "initialPrompt": prompt})
+    except Exception as error:  # noqa: BLE001 - the Bot reports any refusal to the user
+        reply = f"无法新建 Agent：{error}。按你的要求停止，没有自己读取文件。"
+    else:
+        agent = created.get("agentId") or (created.get("agent") or {}).get("id") or created.get("id")
+        thread["memory"].setdefault("delegated", {})[agent] = title
+        save(current)
+        reply = f"已为“{title}”新建 Agent {agent}，它完成后我再转告你。"
+    if pending and pending.get("turn") == turn:
+        finish(reply)
+
+
+def report(agent, turn):
+    """A delegated Agent finished: read what it found and pass it on."""
+    try:
+        activity = json.dumps(mcp("agent_activity_read", {"agentId": agent}), ensure_ascii=False)
+    except Exception as error:  # noqa: BLE001
+        reply = f"读取 Agent {agent} 的结果失败：{error}"
+    else:
+        found = re.search(r"的内容是：(\d+)", activity) or re.search(r"命令输出：([^\"]*)", activity)
+        reply = (f"Agent {agent} 汇报：{found.group(0)}" if found else f"Agent {agent} 已结束，没有找到它的汇报。")
+    if pending and pending.get("turn") == turn:
+        finish(reply)
+
+
 FILE = re.compile(r"[\w./-]+\.(?:txt|md|sh|json|py|ts|js)")
 NUMBER = re.compile(r"\d{4,}")
 
@@ -107,7 +194,18 @@ def respond(text):
     names = FILE.findall(text)
     lowered = text.lower()
 
-    append = re.search(r"([\w./-]+\.txt)\s*末尾追加一行\s*[`'\"]?([\w-]+)", text)
+    acknowledge = re.search(r"回复收到\s*([\w-]+)", text)
+    if acknowledge:
+        return f"收到 {acknowledge.group(1)}"
+    if "新建一个 Agent" in text and MCP.get("url"):
+        threading.Thread(target=delegate, args=(text, pending["turn"]), daemon=True).start()
+        return None
+    for agent in memory.get("delegated", {}):
+        if agent and agent in text:
+            threading.Thread(target=report, args=(agent, pending["turn"]), daemon=True).start()
+            return None
+
+    append = re.search(r"([\w./-]+\.txt)\s*的?\s*末尾追加一行\s*[`'\"]?([\w-]+)", text)
     write = re.search(r"([\w./-]+\.txt)\D*?(?:(?:替换|改|写)(?:成|为)(?:一行)?|仅?包含一行|to)\s*[`'\"]?(\w+)", text)
     if append or write:
         match = append or write
@@ -123,6 +221,12 @@ def respond(text):
                                "diff": diff}]}
         pending["change"] = change
         emit({"method": "item/started", "params": {"threadId": current, "turnId": pending["turn"], "item": change}})
+        if pending.get("policy") == "never" or (not ASKS_BEFORE_WRITES and pending.get("sandbox") != "readOnly"):
+            # Like Codex: a write the sandbox allows, or one Ait asked not to approve, is applied
+            # at once. By default the stand-in asks before every write, so that journeys can
+            # exercise Ait's approval flow; AIT_JOURNEY_AGENT_ASKS=0 follows Codex's own rule.
+            approval_result({"result": {"decision": "accept"}})
+            return None
         emit({"id": "approval-" + pending["turn"], "method": "item/fileChange/requestApproval",
               "params": {"threadId": current, "turnId": pending["turn"], "itemId": change["id"],
                          "reason": None, "grantRoot": None}})
@@ -231,6 +335,10 @@ def handle(message):
             return
         load(identifier, params.get("cwd"))
         save(identifier)
+        server = ((params.get("config") or {}).get("mcp_servers") or {}).get("ait")
+        if server and server.get("url"):
+            MCP.clear()
+            MCP.update(url=server["url"], headers=server.get("http_headers") or {})
         if method != "thread/read":
             current = identifier
         result = {"thread": {**metadata(identifier),
@@ -243,7 +351,8 @@ def handle(message):
         thread["turns"].append({"id": turn, "prompt": text, "clientId": params.get("clientUserMessageId"),
                                 "status": "inProgress", "startedAt": int(time.time())})
         save(current)
-        pending = {"turn": turn, "text": text}
+        pending = {"turn": turn, "text": text, "policy": params.get("approvalPolicy"),
+                   "sandbox": (params.get("sandboxPolicy") or {}).get("type")}
         emit({"id": message["id"], "result": {"turn": {"id": turn}}})
         emit({"method": "turn/started", "params": {"threadId": current,
               "turn": {"id": turn, "status": "inProgress"}}})
