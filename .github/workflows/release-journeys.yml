@@ -1,0 +1,101 @@
+name: Journeys
+
+# Builds the Ait desktop app from ait-app/ait main and drives it through the automated user
+# journeys in e2e/. A published release can be tested instead from a manual run.
+on:
+  schedule:
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Ait to test: a git ref of ait-app/ait to build (default main), or release:<tag> such as release:v0.3.27"
+        default: main
+  pull_request:
+    paths:
+      - "e2e/**"
+      - "tools/prepare.py"
+      - "fixtures/**"
+      - ".github/workflows/release-journeys.yml"
+
+concurrency:
+  group: journeys-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  TARGET: ${{ inputs.target || 'main' }}
+
+jobs:
+  journeys:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out Ait
+        if: ${{ !startsWith(env.TARGET, 'release:') }}
+        uses: actions/checkout@v4
+        with:
+          repository: ait-app/ait
+          ref: ${{ env.TARGET }}
+          path: ait
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - uses: dtolnay/rust-toolchain@1.98.1
+        if: ${{ !startsWith(env.TARGET, 'release:') }}
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !startsWith(env.TARGET, 'release:') }}
+        with:
+          workspaces: ait
+      # As in Ait's own CI: rust-cache leaves empty prebuilt sherpa directories behind.
+      - name: Build the host
+        if: ${{ !startsWith(env.TARGET, 'release:') }}
+        working-directory: ait
+        run: |
+          cargo clean --package sherpa-onnx-sys
+          rm -rf target/sherpa-onnx-prebuilt
+          cargo build --locked -p daemon --bin aitd
+      # The same steps as Ait's Linux release packaging, stopping at the unpacked app.
+      - name: Build the desktop app
+        if: ${{ !startsWith(env.TARGET, 'release:') }}
+        working-directory: ait
+        run: |
+          npm ci
+          npm run build:desktop-assets
+          cd apps/desktop
+          AITD_BIN="$GITHUB_WORKSPACE/ait/target/debug/aitd" node scripts/prepare-daemon.mjs
+          npm run build:main
+          npm exec -- electron-builder --config electron-builder.yml --linux dir --x64 --publish never
+          echo "AIT_APP=$PWD/release/linux-unpacked/Ait.bin" >> "$GITHUB_ENV"
+          echo "AIT_RELEASE_VERSION=main-$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+      - name: Choose the release
+        if: ${{ startsWith(env.TARGET, 'release:') }}
+        run: echo "AIT_RELEASE=${TARGET#release:}" >> "$GITHUB_ENV"
+      - name: Install journey dependencies
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install-deps chromium
+          npm run typecheck
+      - name: Run journeys
+        working-directory: e2e
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: xvfb-run -a npx playwright test
+      - name: Show app logs of failed journeys
+        if: failure()
+        run: |
+          for log in runs/e2e-results/*/app-*.log; do
+            echo "::group::$log"; tail -n 60 "$log"; echo "::endgroup::"
+          done
+      - name: Add the summary to the job page
+        if: always()
+        run: cat runs/journeys-*.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: journeys-${{ github.run_id }}
+          path: |
+            runs/journeys-*.md
+            runs/e2e-report
+            runs/e2e-results/**/*.log
+          retention-days: 14

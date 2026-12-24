@@ -2,3 +2,5 @@
 __pycache__/
 *.py[cod]
 .DS_Store
+e2e/node_modules/
+e2e/.cache/

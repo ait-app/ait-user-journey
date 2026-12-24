@@ -1,0 +1,129 @@
+import { execFileSync } from "node:child_process";
+import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { _electron, test as base, type ElectronApplication, type Page, type TestInfo } from "@playwright/test";
+
+const REPO = path.resolve(import.meta.dirname, "../..");
+const STAND_IN = path.resolve(import.meta.dirname, "../agent");
+
+// Agent CLIs a developer machine or runner may have installed. A journey's user has only the
+// Agent the journey gives them, so these directories are left off the app's PATH.
+const AGENT_CLIS = ["claude", "codex", "opencode", "gemini", "agy", "pi", "qwen", "kimi"];
+
+// System directories hold the tools the app and the stand-in need (python3, git, sh), so they
+// are always kept, even where a runner image also installs an Agent CLI there.
+const SYSTEM_DIRS = new Set(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
+
+function userPath(realAgent: boolean) {
+  const entries = (process.env.PATH ?? "").split(path.delimiter);
+  const kept = entries.filter(
+    (entry) => realAgent || SYSTEM_DIRS.has(entry) || !AGENT_CLIS.some((name) => existsSync(path.join(entry, name))),
+  );
+  const dropped = entries.filter((entry) => !kept.includes(entry));
+  if (dropped.length) console.log(`[user] PATH without Agent CLI directories: ${dropped.join(", ")}`);
+  return (realAgent ? kept : [STAND_IN, ...kept]).join(path.delimiter);
+}
+
+export type Demo = { parent: string; demo: string; marker: string };
+
+/** A brand-new desktop user: their own home directory, and the app as they would start it. */
+export class AitUser {
+  app: ElectronApplication | undefined;
+  window!: Page;
+  private launches = 0;
+
+  constructor(
+    readonly home: string,
+    private readonly output: string,
+  ) {
+    mkdirSync(home, { recursive: true });
+  }
+
+  async launch() {
+    this.launches += 1;
+    const realAgent = process.env.AIT_JOURNEY_REAL_AGENT === "1";
+    this.app = await _electron.launch({
+      executablePath: process.env.AIT_APP!,
+      args: process.env.CI || process.getuid?.() === 0 ? ["--no-sandbox"] : [],
+      env: {
+        ...process.env,
+        HOME: this.home,
+        XDG_CONFIG_HOME: path.join(this.home, ".config"),
+        XDG_DATA_HOME: path.join(this.home, ".local/share"),
+        XDG_STATE_HOME: path.join(this.home, ".local/state"),
+        XDG_CACHE_HOME: path.join(this.home, ".cache"),
+        // Desktop sessions run with a UTF-8 locale; without one, Chromium cannot open its storage
+        // under a home path with non-ASCII characters (such as these test names) and forgets projects.
+        LANG: process.env.AIT_JOURNEY_LANG ?? "C.UTF-8",
+        LC_ALL: process.env.AIT_JOURNEY_LANG ?? "C.UTF-8",
+        // The scripted stand-in plays the user's Codex CLI unless a real Agent is requested.
+        PATH: userPath(realAgent),
+        AIT_JOURNEY_AGENT_STATE: path.join(this.home, ".journey-agent"),
+      },
+      timeout: 90_000,
+    });
+    const log = createWriteStream(path.join(this.output, `app-${this.launches}.log`));
+    this.app.process().stdout?.pipe(log);
+    this.app.process().stderr?.pipe(log);
+    this.window = await this.app.firstWindow();
+    return this.window;
+  }
+
+  /** Quits the app as a user does from the window, then waits for it to exit. */
+  async quit() {
+    if (!this.app) return;
+    const app = this.app;
+    this.app = undefined;
+    await app.close();
+  }
+
+  async relaunch() {
+    await this.quit();
+    return this.launch();
+  }
+
+  /** `git status --short` of a project, as the user would check it in a terminal. */
+  gitStatus(directory: string) {
+    return execFileSync("git", ["status", "--short"], { cwd: directory }).toString().trim();
+  }
+
+  /** A fresh Git sample project from the repository's fixture tool. */
+  demo(): Demo {
+    const parent = execFileSync("python3", [path.join(REPO, "tools/prepare.py"), "fixture", "--parent", this.output])
+      .toString()
+      .trim()
+      .split("\n")
+      .at(-1)!;
+    const demo = path.join(parent, "demo");
+    return { parent, demo, marker: readFileSync(path.join(demo, "marker.txt"), "utf8").trim() };
+  }
+}
+
+export const test = base.extend<{ user: AitUser }>({
+  user: async ({}, use, testInfo) => {
+    const user = new AitUser(testInfo.outputPath("home"), testInfo.outputPath());
+    await use(user);
+    if (user.app && testInfo.status !== testInfo.expectedStatus) {
+      await testInfo.attach("last-screen", {
+        body: await user.window.screenshot(),
+        contentType: "image/png",
+      });
+    }
+    await user.quit().catch(() => undefined);
+    // The host the app starts can outlive the window; stop only this user's processes.
+    try {
+      execFileSync("pkill", ["-f", user.home]);
+    } catch {}
+  },
+});
+
+/**
+ * Notes a user-experience issue that the journey does not treat as a failure. Observations are
+ * listed in the run report for a person to triage.
+ */
+export function observe(testInfo: TestInfo, description: string) {
+  testInfo.annotations.push({ type: "observation", description });
+  console.log(`[observation] ${testInfo.title}: ${description}`);
+}
+
+export { expect } from "@playwright/test";
