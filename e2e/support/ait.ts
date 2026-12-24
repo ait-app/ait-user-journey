@@ -33,6 +33,7 @@ export class AitUser {
   window!: Page;
   private launches = 0;
   private agent = true;
+  private agentAsks = true;
 
   constructor(
     readonly home: string,
@@ -43,11 +44,13 @@ export class AitUser {
 
   /**
    * Starts the app. `agent: false` starts it for a user who has not installed any Agent CLI yet;
-   * `installAgent()` installs one later.
+   * `installAgent()` installs one later. `agentAsks: false` makes the stand-in apply writes its
+   * sandbox allows without asking, as Codex does; by default it asks before every write.
    */
-  async launch({ agent = true }: { agent?: boolean } = {}) {
+  async launch({ agent = this.agent, agentAsks = this.agentAsks }: { agent?: boolean; agentAsks?: boolean } = {}) {
     this.launches += 1;
     this.agent = agent;
+    this.agentAsks = agentAsks;
     const realAgent = process.env.AIT_JOURNEY_REAL_AGENT === "1";
     this.app = await _electron.launch({
       executablePath: process.env.AIT_APP!,
@@ -67,6 +70,7 @@ export class AitUser {
         // ~/.local/bin is where the user installs command-line tools themselves.
         PATH: [path.join(this.home, ".local/bin"), userPath(realAgent, agent)].join(path.delimiter),
         SHELL: path.resolve(import.meta.dirname, "user-shell"),
+        AIT_JOURNEY_AGENT_ASKS: this.agentAsks ? "1" : "0",
         AIT_JOURNEY_AGENT_STATE: path.join(this.home, ".journey-agent"),
       },
       timeout: 90_000,
@@ -122,12 +126,20 @@ export class AitUser {
     if (!this.app) return;
     const app = this.app;
     this.app = undefined;
-    await app.close();
+    // Quit the way the user does, then wait for the app's own process to end. A host the user
+    // keeps running after quit can hold the app's output open, so the end of the output is not
+    // the end of the app.
+    const child = app.process();
+    if (child.exitCode !== null) return;
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    await app.evaluate(({ app }) => app.quit()).catch(() => undefined);
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 30_000))]);
+    if (child.exitCode === null) await app.close();
   }
 
   async relaunch() {
     await this.quit();
-    return this.launch({ agent: this.agent });
+    return this.launch();
   }
 
   /** Installs the scripted Codex CLI in the user's ~/.local/bin, as the user would install it. */
