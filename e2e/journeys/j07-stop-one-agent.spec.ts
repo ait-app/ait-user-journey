@@ -1,6 +1,6 @@
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { expect, observe, test } from "../support/ait";
+import { expect, test } from "../support/ait";
 import { addProjectBySearch, chooseModel, composer, createWorkspaceWithMessage, DEFAULT_AGENT } from "../support/actions";
 
 // journeys/J07-stop-one-agent.md: two agents run in one workspace; stopping A leaves B running.
@@ -35,10 +35,8 @@ test("J07 并行时只停止一个 Agent", async ({ user }, testInfo) => {
     await expect(window.getByRole("button", { name: "1 task running" })).toBeVisible({ timeout: 60_000 });
     await expect(overviewTask("B")).toHaveAccessibleName(/running/i);
     await expect(overviewTask("A")).not.toHaveAccessibleName(/running/i);
-    // A was stopped, not finished. Filing it under Done is a judgement call, so it is noted, not failed.
-    if (/, Done$/.test((await overviewTask("A").getAttribute("aria-label")) ?? "")) {
-      observe(testInfo, "被停止的 A 在任务总览中归入 Done，看不出它是被停止而非完成的");
-    }
+    // A stopped Agent counts as done (the owner's decision).
+    await expect(overviewTask("A")).toHaveAccessibleName(/, Done$/);
     await testInfo.attach("after-stop", { body: await window.screenshot(), contentType: "image/png" });
   });
 
