@@ -14,6 +14,9 @@ on:
     paths:
       - "e2e/**"
       - "tools/prepare.py"
+      - "tests/**"
+      - "journeys/**"
+      - "README.md"
       - "fixtures/**"
       - ".github/workflows/release-journeys.yml"
 
@@ -30,6 +33,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Check journey matrix and sample projects
+        run: python3 -B -m unittest discover -s tests -v
       - name: Check out Ait
         if: ${{ !startsWith(env.TARGET, 'release:') }}
         uses: actions/checkout@v4
@@ -40,6 +45,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26
+      - name: Install journey dependencies
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+          npm run typecheck
+          npm run test:helpers
       - uses: dtolnay/rust-toolchain@1.98.1
         if: ${{ !startsWith(env.TARGET, 'release:') }}
       - uses: Swatinem/rust-cache@v2
@@ -70,12 +82,6 @@ jobs:
       - name: Choose the release
         if: ${{ startsWith(env.TARGET, 'release:') }}
         run: echo "AIT_RELEASE=${TARGET#release:}" >> "$GITHUB_ENV"
-      - name: Install journey dependencies
-        working-directory: e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps --only-shell chromium
-          npm run typecheck
       - name: Run journeys
         working-directory: e2e
         env:

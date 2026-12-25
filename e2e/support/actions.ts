@@ -2,13 +2,22 @@ import { expect, type Page } from "@playwright/test";
 
 // User actions, named and located the way a user sees them: visible labels and roles only.
 
+// The picker drops the "Open this path" subtitle when the exact directory is
+// already a search result. A shortened suggestion shows the full path below it.
+export function directoryButtonName(directory: string) {
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const full = escape(directory);
+  const short = escape(directory.replace(/^\/(?:Users|home)\/[^/]+/, "~"));
+  return new RegExp(`^(?:${full}|${short}\\s*(?:Open this path|${full}))$`);
+}
+
 export async function addProjectBySearch(window: Page, directory: string) {
   await window.getByRole("button", { name: "Add project", exact: true }).first().click();
   const dialog = window.getByRole("dialog");
   await dialog.getByRole("button", { name: /^Search for directory/ }).click();
   await dialog.getByRole("textbox", { name: /Search directories/ }).fill(directory);
   // The path may be shown relative to the account's home (~/...).
-  const option = dialog.getByRole("button", { name: /Open this path$/ });
+  const option = dialog.getByRole("button", { name: directoryButtonName(directory) });
   await expect(option).toHaveCount(1);
   await expect(option).toContainText(directory.split("/").slice(-2).join("/"));
   await option.click();

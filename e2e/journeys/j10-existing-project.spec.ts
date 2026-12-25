@@ -1,4 +1,5 @@
 import path from "node:path";
+import { directoryButtonName } from "../support/actions";
 import { expect, observe, test } from "../support/ait";
 
 // journeys/J10-existing-project.md: a mistyped path can be corrected, and adding the same
@@ -15,9 +16,10 @@ test("J10 修正无效路径并重复添加已有目录", async ({ user }, testI
       observe(testInfo, "Linux 上“添加项目”的 Browse 选项写着在 Finder 中选择目录（Finder 是 macOS 的）");
     }
     await dialog.getByRole("button", { name: /^Search for directory/ }).click();
-    await search.fill(path.join(parent, "missing"));
+    const missing = path.join(parent, "missing");
+    await search.fill(missing);
     await window.waitForTimeout(1_000);
-    const open = dialog.getByRole("button", { name: /Open this path$/ });
+    const open = dialog.getByRole("button", { name: directoryButtonName(missing) });
     if (await open.count()) {
       await open.click();
       await window.waitForTimeout(2_000);
@@ -33,7 +35,7 @@ test("J10 修正无效路径并重复添加已有目录", async ({ user }, testI
       await dialog.getByRole("button", { name: /^Search for directory/ }).click();
     }
     await search.fill(demo);
-    await dialog.getByRole("button", { name: /Open this path$/ }).click();
+    await dialog.getByRole("button", { name: directoryButtonName(demo) }).click();
     await expect(window.getByRole("group", { name: "demo" })).toHaveCount(1);
     await expect(window.getByRole("group", { name: "missing" })).toHaveCount(0);
   });
@@ -42,7 +44,7 @@ test("J10 修正无效路径并重复添加已有目录", async ({ user }, testI
     await window.getByRole("button", { name: "Add project", exact: true }).first().click();
     await dialog.getByRole("button", { name: /^Search for directory/ }).click();
     await search.fill(demo);
-    await dialog.getByRole("button", { name: /Open this path$/ }).click();
+    await dialog.getByRole("button", { name: directoryButtonName(demo) }).click();
     await expect(window.getByRole("group", { name: "demo" })).toHaveCount(1);
   });
 
