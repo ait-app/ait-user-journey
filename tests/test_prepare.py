@@ -49,17 +49,26 @@ class PreparationTests(unittest.TestCase):
 
     def test_broader_plans_include_each_prior_combination_once(self):
         previous = set()
-        for suite, size in [("smoke", 8), ("core", 39), ("full", 96)]:
+        for suite, size in [("smoke", 8), ("core", 39), ("full", 124)]:
             rows = self.plan(suite)
             keys = {(r["场景"], r["设备顺序"]) for r in rows}
             self.assertEqual(len(rows), size)
             self.assertEqual(len(keys), size)
             self.assertLess(previous, keys)
             previous = keys
-        self.assertEqual(len({scenario for scenario, _ in previous}), 24)
+        self.assertEqual(len({scenario for scenario, _ in previous}), 33)
         self.assertIn(("J16-B", "ios"), previous)
-        self.assertEqual(len({r["步骤文件"] for r in rows}), 21)
+        self.assertIn(("J24", "mac→android"), previous)
+        self.assertIn(("J27", "linux→web"), previous)
+        self.assertIn(("J28", "mac→ios"), previous)
+        # Every regression journey is scheduled. Exploratory E files stay out.
+        self.assertEqual(
+            {ROOT / r["步骤文件"] for r in rows},
+            set((ROOT / "journeys").glob("J[0-9]*.md")),
+        )
         for row in rows:
+            self.assertTrue(row["用户目标"])
+            self.assertTrue(row["决定性证据"])
             instructions = (ROOT / row["步骤文件"]).read_text(encoding="utf-8")
             self.assertIn(row["场景"], instructions)
 

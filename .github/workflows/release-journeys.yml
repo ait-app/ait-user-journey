@@ -74,7 +74,7 @@ jobs:
         working-directory: e2e
         run: |
           npm ci
-          npx playwright install-deps chromium
+          npx playwright install --with-deps --only-shell chromium
           npm run typecheck
       - name: Run journeys
         working-directory: e2e

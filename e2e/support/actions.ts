@@ -219,3 +219,29 @@ export async function countBotTasks(window: Page, title: string) {
   await window.keyboard.press("Escape");
   return count;
 }
+
+export async function newTerminal(page: Page) {
+  await page.getByRole("button", { name: "New tab" }).click();
+  await page.getByText("Terminal", { exact: true }).last().click();
+  await expect(page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
+}
+
+export async function appendFromTerminal(page: Page, marker: string, line: string) {
+  expect(marker).toMatch(/^\d{8}$/);
+  expect(line).toMatch(/^[a-zA-Z0-9-]+$/);
+  const terminal = page.getByRole("textbox", { name: "Terminal input" });
+  await terminal.pressSequentially(`test "$(cat marker.txt)" = ${marker} && echo ${line} >> status.txt`);
+  await terminal.press("Enter");
+}
+
+export async function statusEditor(page: Page) {
+  const show = page.getByRole("button", { name: "Open Explorer sidebar" });
+  const files = page.getByRole("button", { name: "Browse workspace files" });
+  await expect(show.or(files).first()).toBeVisible();
+  if (await show.isVisible()) await show.click();
+  await files.click();
+  await page.getByText("status.txt", { exact: true }).first().click();
+  const editor = page.getByRole("textbox").filter({ hasText: "pending" });
+  await expect(editor).toBeVisible();
+  return editor;
+}

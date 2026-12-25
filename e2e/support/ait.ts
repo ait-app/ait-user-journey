@@ -5,7 +5,7 @@ import path from "node:path";
 import { _electron, test as base, type ElectronApplication, type Page, type TestInfo } from "@playwright/test";
 
 const REPO = path.resolve(import.meta.dirname, "../..");
-const STAND_IN = path.resolve(import.meta.dirname, "../agent");
+export const STAND_IN = path.resolve(import.meta.dirname, "../agent");
 
 // Agent CLIs a developer machine or runner may have installed. A journey's user has only the
 // Agent the journey gives them, so these directories are left off the app's PATH.
@@ -15,7 +15,7 @@ const AGENT_CLIS = ["claude", "codex", "opencode", "gemini", "agy", "pi", "qwen"
 // are always kept, even where a runner image also installs an Agent CLI there.
 const SYSTEM_DIRS = new Set(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
 
-function userPath(realAgent: boolean, standIn: boolean) {
+export function userPath(realAgent: boolean, standIn: boolean) {
   const entries = (process.env.PATH ?? "").split(path.delimiter);
   const kept = entries.filter(
     (entry) => realAgent || SYSTEM_DIRS.has(entry) || !AGENT_CLIS.some((name) => existsSync(path.join(entry, name))),
@@ -38,6 +38,7 @@ export class AitUser {
   constructor(
     readonly home: string,
     private readonly output: string,
+    private readonly sampleRoot?: string,
   ) {
     mkdirSync(home, { recursive: true });
   }
@@ -54,10 +55,17 @@ export class AitUser {
     const realAgent = process.env.AIT_JOURNEY_REAL_AGENT === "1";
     this.app = await _electron.launch({
       executablePath: process.env.AIT_APP!,
-      args: process.env.CI || process.getuid?.() === 0 ? ["--no-sandbox"] : [],
+      args: [
+        "--lang=en-US",
+        ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
+        ...(process.env.CI || process.getuid?.() === 0 ? ["--no-sandbox"] : []),
+      ],
       env: {
         ...process.env,
         HOME: this.home,
+        AIT_ELECTRON_USER_DATA_DIR: path.join(this.home, "electron"),
+        AIT_SERVER_DATA_DIR: path.join(this.home, "host"),
+        AIT_TEST_APP_NAME: "Ait Journeys",
         XDG_CONFIG_HOME: path.join(this.home, ".config"),
         XDG_DATA_HOME: path.join(this.home, ".local/share"),
         XDG_STATE_HOME: path.join(this.home, ".local/state"),
@@ -69,6 +77,7 @@ export class AitUser {
         // The scripted stand-in plays the user's Codex CLI unless a real Agent is requested.
         // ~/.local/bin is where the user installs command-line tools themselves.
         PATH: [path.join(this.home, ".local/bin"), userPath(realAgent, agent)].join(path.delimiter),
+        ...(!realAgent && agent && { AIT_SERVER_CODEX_BIN: path.join(STAND_IN, "codex") }),
         SHELL: path.resolve(import.meta.dirname, "user-shell"),
         AIT_JOURNEY_AGENT_ASKS: this.agentAsks ? "1" : "0",
         AIT_JOURNEY_AGENT_STATE: path.join(this.home, ".journey-agent"),
@@ -173,7 +182,7 @@ export class AitUser {
    * temporary directory, outside this checkout, so it is not inside another Git repository.
    */
   demo(): Demo {
-    const root = mkdtempSync(path.join(tmpdir(), "ait-journey-"));
+    const root = this.sampleRoot ?? mkdtempSync(path.join(tmpdir(), "ait-journey-"));
     const parent = execFileSync("python3", [path.join(REPO, "tools/prepare.py"), "fixture", "--parent", root])
       .toString()
       .trim()

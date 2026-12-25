@@ -22,8 +22,10 @@ export default class SummaryReporter implements Reporter {
 
   onTestEnd(test: TestCase, result: TestResult) {
     const status = STATUS[result.status] ?? result.status;
-    const failedStep = result.steps.find((step) => step.error)?.title ?? "";
-    this.rows.push(`| ${test.title} | ${status} | ${failedStep} | ${Math.round(result.duration / 1000)}s |`);
+    const detail = result.status === "skipped"
+      ? test.annotations.find((entry) => entry.type === "skip")?.description
+      : result.steps.find((step) => step.error)?.title;
+    this.rows.push(`| ${test.title} | ${status} | ${detail ?? ""} | ${Math.round(result.duration / 1000)}s |`);
     for (const error of result.errors) {
       this.findings.push(`- **${test.title}**（FAIL）：${firstLine(error.message)}`);
     }
@@ -41,11 +43,11 @@ export default class SummaryReporter implements Reporter {
       [
         `# 用户旅程自动运行 · ${version}`,
         "",
-        `运行时间 ${new Date().toISOString()}，总体结果 ${result.status}。Agent：${
+        `运行时间 ${new Date().toISOString()}，总体结果 ${result.status}。桌面测试使用${
           process.env.AIT_JOURNEY_REAL_AGENT === "1" ? "真实 CLI" : "脚本替身（e2e/agent/codex）"
-        }。`,
+        }。直连测试使用脚本替身，在线测试使用测试环境配置的 Agent。`,
         "",
-        "| 旅程 | 状态 | 最早偏离步骤 | 用时 |",
+        "| 旅程 | 状态 | 最早偏离步骤或未执行原因 | 用时 |",
         "| --- | --- | --- | --- |",
         ...this.rows,
         "",

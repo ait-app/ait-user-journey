@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
-// Each journey launches the released desktop app as a brand-new user, so journeys are slow
-// and run one at a time: the app and its bundled host share one display and one machine.
+// Desktop journeys share a display. Keep the default run serial even though the
+// Direct connection journeys can use isolated hosts and browser contexts in parallel.
 export default defineConfig({
   testDir: "journeys",
   globalSetup: "./support/release.ts",
@@ -15,5 +15,5 @@ export default defineConfig({
     ["./support/summary-reporter.ts"],
   ],
   outputDir: "../runs/e2e-results",
-  use: { actionTimeout: 15_000 },
+  use: { actionTimeout: 15_000, launchOptions: { executablePath: process.env.AIT_CHROMIUM } },
 });

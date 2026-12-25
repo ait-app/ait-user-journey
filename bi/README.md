@@ -32,9 +32,10 @@
 - 本仓库核心旅程对照：
   - 免费本地底座：[J01 本机免登录完成首个任务](../journeys/J01-first-task.md)
   - 远程接入与跨端续接：[J04 从无主机到远端首次接入](../journeys/J04-remote-onboarding.md)、[J02 换设备审批](../journeys/J02-cross-device-approval.md)、[J08 断线重连补齐](../journeys/J08-reconnect.md)
-  - 团队分享与权限撤回：[J19 共享工作区再撤回](../journeys/J19-share-revoke.md)
-  - Workspace Bot 与外部渠道：[J03 从 Bot 交办并收回结果](../journeys/J03-workspace-bot.md)、[J17 从外部聊天交办](../journeys/J17-external-channel.md)
-  - 后续建议补齐的旅程：跨 Host Peer 编排、无头 `aitd` 上线与模式 A 试用到期降级回流。
+  - 主机与跨机协作见 [J26 无头主机上线与重启](../journeys/J26-headless-host.md)、[J27 跨 Host Peer 委派](../journeys/J27-peer-delegation.md)
+  - 团队分享与权限撤回见 [J19 共享工作区再撤回](../journeys/J19-share-revoke.md)、[J28 移除单个成员](../journeys/J28-remove-group-member.md)
+  - Workspace Bot 与外部渠道见 [J03 从 Bot 交办并收回结果](../journeys/J03-workspace-bot.md)、[J17 从外部聊天交办](../journeys/J17-external-channel.md)、[J30 补答执行者的问题](../journeys/J30-bot-question.md)
+  - 模式 A 试用到期降级与回流见 [E01 探索场景](../journeys/E01-trial-return.md)，产品规则确认前不纳入回归。
 - 技术协议与规格定义见产品仓库 `ait` 的 `docs/architecture/`（`hub.md`、`connection.md`、`share.md`、`bot.md`、`client.md`、`usage.md`）。
 
 ## 使用与评审节奏

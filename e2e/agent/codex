@@ -4,7 +4,7 @@
 Ait starts it as `codex app-server` and talks JSON-RPC over stdio, as with the real CLI. Its
 "model" follows the journey prompts: it reads files the prompt names, remembers the last number
 it reported, and asks for approval before writing a file. Only the workspace files it touches and
-the replies Ait shows are checked by the journeys; its request log is for debugging the stand-in.
+the replies Ait shows are checked by the journeys. Never log injected MCP credentials.
 """
 import json
 import os
@@ -21,7 +21,6 @@ if len(sys.argv) > 1 and sys.argv[1] in ("--version", "-V"):
 
 STATE = Path(os.environ.get("AIT_JOURNEY_AGENT_STATE", Path.home() / ".ait-journey-agent"))
 STATE.mkdir(parents=True, exist_ok=True)
-LOG = STATE / "requests.jsonl"
 ASKS_BEFORE_WRITES = os.environ.get("AIT_JOURNEY_AGENT_ASKS", "1") != "0"
 MODEL = {"id": "journey-model", "model": "journey-model", "displayName": "Journey model",
          "isDefault": True, "hidden": False, "description": "Scripted stand-in model",
@@ -194,6 +193,22 @@ def respond(text):
     names = FILE.findall(text)
     lowered = text.lower()
 
+    if os.environ.get("AIT_JOURNEY_BOT") == "1":
+        import bot_tools
+        try:
+            reply = bot_tools.respond(mcp, text, cwd)
+        except Exception as error:
+            return "Bot tool failed: " + type(error).__name__
+        if reply is not None:
+            return reply
+
+    code = re.search(r"交付代号是 ([A-Z0-9-]+)", text)
+    if code:
+        memory["code"] = code.group(1)
+        return "已记录"
+    if "交付代号" in text and "marker.txt" in names and memory.get("code"):
+        return f"{memory['code']} {(cwd / 'marker.txt').read_text().strip()}"
+
     acknowledge = re.search(r"回复收到\s*([\w-]+)", text)
     if acknowledge:
         return f"收到 {acknowledge.group(1)}"
@@ -323,6 +338,10 @@ def handle(message):
         result = {"account": {"type": "apiKey"}, "requiresOpenaiAuth": False}
     elif method == "account/rateLimits/read":
         result = {"rateLimits": {"primary": {"usedPercent": 1, "resetsAt": int(time.time()) + 3600}}}
+    elif method == "thread/timeline/list":
+        # This CLI implements history via thread/read with includeTurns.
+        emit({"id": message["id"], "error": {"code": -32601, "message": "Method not found"}})
+        return
     elif method == "thread/list":
         sessions = [metadata(path.stem[len("thread-"):]) for path in STATE.glob("thread-*.json")]
         sessions.sort(key=lambda entry: entry["updatedAt"], reverse=True)
@@ -382,6 +401,4 @@ for line in sys.stdin:
         message = json.loads(line)
     except json.JSONDecodeError:
         continue
-    with LOG.open("a") as log:
-        log.write(json.dumps({"pid": os.getpid(), **message}, ensure_ascii=False) + "\n")
     handle(message)
