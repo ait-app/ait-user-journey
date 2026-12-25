@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, test as base, type ElectronApplication, type Page, type TestInfo } from "@playwright/test";
 
@@ -14,14 +15,14 @@ const AGENT_CLIS = ["claude", "codex", "opencode", "gemini", "agy", "pi", "qwen"
 // are always kept, even where a runner image also installs an Agent CLI there.
 const SYSTEM_DIRS = new Set(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
 
-function userPath(realAgent: boolean) {
+function userPath(realAgent: boolean, standIn: boolean) {
   const entries = (process.env.PATH ?? "").split(path.delimiter);
   const kept = entries.filter(
     (entry) => realAgent || SYSTEM_DIRS.has(entry) || !AGENT_CLIS.some((name) => existsSync(path.join(entry, name))),
   );
   const dropped = entries.filter((entry) => !kept.includes(entry));
   if (dropped.length) console.log(`[user] PATH without Agent CLI directories: ${dropped.join(", ")}`);
-  return (realAgent ? kept : [STAND_IN, ...kept]).join(path.delimiter);
+  return (realAgent || !standIn ? kept : [STAND_IN, ...kept]).join(path.delimiter);
 }
 
 export type Demo = { parent: string; demo: string; marker: string };
@@ -31,6 +32,8 @@ export class AitUser {
   app: ElectronApplication | undefined;
   window!: Page;
   private launches = 0;
+  private agent = true;
+  private agentAsks = true;
 
   constructor(
     readonly home: string,
@@ -39,8 +42,15 @@ export class AitUser {
     mkdirSync(home, { recursive: true });
   }
 
-  async launch() {
+  /**
+   * Starts the app. `agent: false` starts it for a user who has not installed any Agent CLI yet;
+   * `installAgent()` installs one later. `agentAsks: false` makes the stand-in apply writes its
+   * sandbox allows without asking, as Codex does; by default it asks before every write.
+   */
+  async launch({ agent = this.agent, agentAsks = this.agentAsks }: { agent?: boolean; agentAsks?: boolean } = {}) {
     this.launches += 1;
+    this.agent = agent;
+    this.agentAsks = agentAsks;
     const realAgent = process.env.AIT_JOURNEY_REAL_AGENT === "1";
     this.app = await _electron.launch({
       executablePath: process.env.AIT_APP!,
@@ -57,7 +67,10 @@ export class AitUser {
         LANG: process.env.AIT_JOURNEY_LANG ?? "C.UTF-8",
         LC_ALL: process.env.AIT_JOURNEY_LANG ?? "C.UTF-8",
         // The scripted stand-in plays the user's Codex CLI unless a real Agent is requested.
-        PATH: userPath(realAgent),
+        // ~/.local/bin is where the user installs command-line tools themselves.
+        PATH: [path.join(this.home, ".local/bin"), userPath(realAgent, agent)].join(path.delimiter),
+        SHELL: path.resolve(import.meta.dirname, "user-shell"),
+        AIT_JOURNEY_AGENT_ASKS: this.agentAsks ? "1" : "0",
         AIT_JOURNEY_AGENT_STATE: path.join(this.home, ".journey-agent"),
       },
       timeout: 90_000,
@@ -65,8 +78,47 @@ export class AitUser {
     const log = createWriteStream(path.join(this.output, `app-${this.launches}.log`));
     this.app.process().stdout?.pipe(log);
     this.app.process().stderr?.pipe(log);
+    await this.app.evaluate(({ dialog }) => {
+      // Native message boxes are drawn by the OS, outside the page. They are held open here, as a
+      // user would leave them on screen, until the journey reads and answers them.
+      type Box = { title?: string; message: string; detail?: string; buttons: string[]; response?: number };
+      const open: Box[] = [];
+      (globalThis as { journeyDialogs?: Box[] }).journeyDialogs = open;
+      dialog.showMessageBox = (async (first: unknown, second?: unknown) => {
+        const options = (second ?? first) as { title?: string; message: string; detail?: string; buttons?: string[] };
+        const box: Box = {
+          title: options.title,
+          message: options.message,
+          detail: options.detail,
+          buttons: options.buttons ?? ["OK"],
+        };
+        open.push(box);
+        while (box.response === undefined) await new Promise((resolve) => setTimeout(resolve, 100));
+        open.splice(open.indexOf(box), 1);
+        return { response: box.response, checkboxChecked: false };
+      }) as typeof dialog.showMessageBox;
+    });
     this.window = await this.app.firstWindow();
     return this.window;
+  }
+
+  /** The native message boxes on screen, oldest first, as their text and button labels. */
+  async nativeDialogs() {
+    return this.app!.evaluate(() =>
+      ((globalThis as { journeyDialogs?: { title?: string; message: string; detail?: string; buttons: string[] }[] })
+        .journeyDialogs ?? []).map(({ title, message, detail, buttons }) => ({ title, message, detail, buttons })),
+    );
+  }
+
+  /** Clicks a button of the oldest native message box. */
+  async answerNativeDialog(button: string) {
+    const clicked = await this.app!.evaluate((_electron, label) => {
+      const box = (globalThis as { journeyDialogs?: { buttons: string[]; response?: number }[] }).journeyDialogs?.[0];
+      const index = box?.buttons.indexOf(label) ?? -1;
+      if (box && index >= 0) box.response = index;
+      return index >= 0;
+    }, button);
+    if (!clicked) throw new Error(`no native dialog with a "${button}" button: ${JSON.stringify(await this.nativeDialogs())}`);
   }
 
   /** Quits the app as a user does from the window, then waits for it to exit. */
@@ -74,7 +126,28 @@ export class AitUser {
     if (!this.app) return;
     const app = this.app;
     this.app = undefined;
-    await app.close();
+    // Quit the way the user does, then wait for the app's own process to end. A host the user
+    // keeps running after quit can hold the app's output open, so the end of the output is not
+    // the end of the app.
+    const child = app.process();
+    if (child.exitCode !== null) return;
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    await app.evaluate(({ app }) => app.quit()).catch(() => undefined);
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    await Promise.race([exited, wait(30_000)]);
+    // Let Playwright release the app too; with a kept host its output never ends, so don't wait on it.
+    await Promise.race([app.close().catch(() => undefined), wait(child.exitCode === null ? 60_000 : 5_000)]);
+    // The next launch shares this user's profile: start it only once the old app is really gone.
+    const alive = () => {
+      try {
+        process.kill(child.pid!, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 100 && alive(); i++) await wait(100);
+    await wait(1_000);
   }
 
   async relaunch() {
@@ -82,14 +155,26 @@ export class AitUser {
     return this.launch();
   }
 
+  /** Installs the scripted Codex CLI in the user's ~/.local/bin, as the user would install it. */
+  installAgent() {
+    const bin = path.join(this.home, ".local/bin");
+    mkdirSync(bin, { recursive: true });
+    copyFileSync(path.join(STAND_IN, "codex"), path.join(bin, "codex"));
+    chmodSync(path.join(bin, "codex"), 0o755);
+  }
+
   /** `git status --short` of a project, as the user would check it in a terminal. */
   gitStatus(directory: string) {
     return execFileSync("git", ["status", "--short"], { cwd: directory }).toString().trim();
   }
 
-  /** A fresh Git sample project from the repository's fixture tool. */
+  /**
+   * A fresh Git sample project from the repository's fixture tool. It lives in the system's
+   * temporary directory, outside this checkout, so it is not inside another Git repository.
+   */
   demo(): Demo {
-    const parent = execFileSync("python3", [path.join(REPO, "tools/prepare.py"), "fixture", "--parent", this.output])
+    const root = mkdtempSync(path.join(tmpdir(), "ait-journey-"));
+    const parent = execFileSync("python3", [path.join(REPO, "tools/prepare.py"), "fixture", "--parent", root])
       .toString()
       .trim()
       .split("\n")
@@ -101,7 +186,8 @@ export class AitUser {
 
 export const test = base.extend<{ user: AitUser }>({
   user: async ({}, use, testInfo) => {
-    const user = new AitUser(testInfo.outputPath("home"), testInfo.outputPath());
+    // A short home keeps paths such as worktrees on one terminal line, as on a real machine.
+    const user = new AitUser(path.join(mkdtempSync(path.join(tmpdir(), "ait-journey-home-")), "home"), testInfo.outputPath());
     await use(user);
     if (user.app && testInfo.status !== testInfo.expectedStatus) {
       await testInfo.attach("last-screen", {
