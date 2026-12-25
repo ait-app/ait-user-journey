@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { appendFromTerminal, newTerminal, statusEditor } from "../support/actions";
+import { appendFromTerminal, openTerminalTab, statusEditor } from "../support/actions";
 import { lab, test } from "../support/lab";
 
 // Exploratory policy only. The trial lab changes entitlements, never the client clock.
@@ -32,7 +32,7 @@ test("E01 试用到期后本机继续工作，权益恢复后远端找回原会�
   });
   await test.step("2 到期后本机仍能写，保持远端旧页打开", async () => {
     await waitUntil(end);
-    await newTerminal(computer);
+    await openTerminalTab(computer);
     await appendFromTerminal(computer, marker, line);
     await expect.poll(() => read("status.txt")).toBe("pending\n" + line + "\n");
   });

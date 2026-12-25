@@ -25,7 +25,7 @@ python3 tools/prepare.py fixture
 
 ### 自动运行
 
-[e2e/](e2e/README.md) 用 Playwright 驱动桌面版，也可通过 Chromium 打开同一安装包中的前端，直连临时运行的 `aitd`。默认使用离线 Agent 替身。
+[e2e/](e2e/README.md) 用 Playwright 驱动桌面版，也可通过 Chromium 打开同一安装包中的前端，直连临时运行的 `aitd`。默认使用离线 Agent 替身。41 条测试中，源码 CI 运行 33 条，另 8 条需要[专用环境](e2e/LAB.md)。安装包模式还会跳过 4 条依赖 Web Console 的测试。
 
 ```sh
 cd e2e && npm ci

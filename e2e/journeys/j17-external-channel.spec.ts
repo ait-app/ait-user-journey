@@ -9,7 +9,7 @@ type Chat = NonNullable<typeof lab.J17>["x"];
 
 async function selectHistory(page: Page, chat: Chat) {
   await page.getByRole("button", { name: "Conversation", exact: true }).click();
-  await page.getByRole("option", { name: chat.label, exact: true }).click();
+  await page.getByRole("button", { name: chat.label, exact: true }).click();
   await expect(page.getByText(chat.last, { exact: true }).first()).toBeVisible();
   await expect(botComposer(page)).toHaveCount(0);
 }

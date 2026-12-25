@@ -34,7 +34,7 @@ export function renderer(directory: string) {
   });
 }
 
-type Scenario = "default" | "schedule" | "bot";
+type Scenario = "default" | "unattended" | "bot" | "peer";
 
 export class DirectHost {
   private process?: ChildProcess;
@@ -58,7 +58,8 @@ export class DirectHost {
       SHELL: path.resolve(import.meta.dirname, "user-shell"),
       AIT_CENTER_URL: this.centerUrl,
       AIT_JOURNEY_AGENT_STATE: path.join(this.user.home, ".journey-agent"),
-      AIT_JOURNEY_AGENT_ASKS: this.scenario === "schedule" ? "0" : "1",
+      AIT_JOURNEY_AGENT_ASKS: this.scenario === "unattended" ? "0" : "1",
+      AIT_JOURNEY_PEER: this.scenario === "peer" ? "1" : "0",
       AIT_JOURNEY_BOT: this.scenario === "bot" ? "1" : "0",
       PYTHONDONTWRITEBYTECODE: "1",
       ...isolatedProviders(this.user.home),

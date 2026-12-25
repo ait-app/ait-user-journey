@@ -20,6 +20,7 @@ export default defineConfig({
     ["./support/summary-reporter.ts"],
   ],
   outputDir: "../runs/e2e-results",
+  preserveOutput: lab ? "never" : "always",
   // Use xterm's DOM renderer so we can read the visible terminal rows even on GPU-equipped runners.
   use: { actionTimeout: 15_000, launchOptions: { executablePath: process.env.AIT_CHROMIUM, args: ["--disable-webgl"] } },
 });

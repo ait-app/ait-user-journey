@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, startChat, test } from "../support/direct";
 
-test.use({ scenario: "schedule" });
+test.use({ scenario: "unattended" });
 
 test("J29 手动执行计入唯一一次，原定时间不再运行", async ({ host }) => {
   const { demo, marker } = host.user.demo();

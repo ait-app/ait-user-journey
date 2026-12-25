@@ -30,7 +30,7 @@ type Lab = {
 const file = process.env.AIT_JOURNEY_LAB;
 export const lab: Partial<Lab> = file ? JSON.parse(readFileSync(file, "utf8")) : {};
 
-function labOrigin(raw: string) {
+export function labOrigin(raw: string) {
   const url = new URL(raw);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (!(loopback || url.hostname.endsWith(".test")) || url.username || url.password ||

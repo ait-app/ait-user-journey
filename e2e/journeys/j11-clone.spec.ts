@@ -36,7 +36,9 @@ test("J11 从 GitHub 克隆并避开已有目录", async ({ user }) => {
   await test.step("1 添加项目 → 从 GitHub 克隆，输入 HTTPS 地址，看到仓库名和目标位置选择", async () => {
     await window.getByRole("button", { name: "Add project", exact: true }).first().click();
     await dialog.getByRole("button", { name: /^Clone from GitHub/ }).click();
-    await window.keyboard.type(REPOSITORY);
+    const url = dialog.getByRole("textbox");
+    await url.fill(REPOSITORY);
+    await expect(url).toHaveValue(REPOSITORY);
     await dialog.getByRole("button", { name: /Clone this repository URL$/ }).click();
     await expect(dialog).toContainText("Choose destination");
     await expect(dialog.getByRole("button", { name: new RegExp(`/${NAME} Parent directory`) }).first()).toBeVisible();

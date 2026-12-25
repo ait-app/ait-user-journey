@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { appendFromTerminal, newTerminal, statusEditor } from "../support/actions";
+import { appendFromTerminal, openTerminalTab, statusEditor } from "../support/actions";
 import { expect, openDemo, startChat, test } from "../support/direct";
 
 test("J26 直连无桌面主机，停服后重启并继续写入", async ({ host }) => {
@@ -12,7 +12,7 @@ test("J26 直连无桌面主机，停服后重启并继续写入", async ({ host
   await test.step("1 主机上线，在目标工作区留下维护前的标记", async () => {
     await startChat(page, demo, "只读 marker.txt");
     await expect(page.getByText(marker).first()).toBeVisible();
-    await newTerminal(page);
+    await openTerminalTab(page);
     await appendFromTerminal(page, marker, "BEFORE-" + mark);
     await expect.poll(read).toBe(before);
   });
@@ -24,7 +24,7 @@ test("J26 直连无桌面主机，停服后重启并继续写入", async ({ host
   await test.step("3 重启同一服务，无需重配连接或添加项目", async () => {
     await host.start();
     await openDemo(page);
-    await newTerminal(page);
+    await openTerminalTab(page);
     await appendFromTerminal(page, marker, "AFTER-" + mark);
     await expect.poll(read).toBe(before + "AFTER-" + mark + "\n");
     await page.reload();

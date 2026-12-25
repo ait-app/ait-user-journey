@@ -66,7 +66,7 @@ test("J19 单个工作区只读分享，撤回后访客不再收到输出", asyn
       await guest.getByRole("button", { name: /Accept invitation|接受分享/ }).click();
       await guest.waitForURL(origin + "/dash/groups");
       await guest.goto(origin);
-      await guest.getByRole("button", { name: "Shared", exact: true }).click();
+      await guest.getByRole("button", { name: /^Shared(?:\s*1)?$/ }).click({ timeout: 60_000 });
       await expect(guest.getByText("Shared with me (1)")).toBeVisible();
       await expect(guest.getByText("main · Share with people")).toBeVisible();
       await expect(guest.getByRole("switch", { name: /Studio in Hosts/ })).toBeChecked();

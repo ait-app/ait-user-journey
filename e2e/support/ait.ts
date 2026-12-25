@@ -110,7 +110,13 @@ export class AitUser {
     const log = createWriteStream(path.join(this.output, `app-${this.launches}.log`));
     this.app.process().stdout?.pipe(log);
     this.app.process().stderr?.pipe(log);
-    await this.app.evaluate(({ dialog }) => {
+    this.window = await this.app.firstWindow();
+    return this.window;
+  }
+
+  /** Opt in only for the two desktop journeys that answer an OS-owned prompt. */
+  async observeNativeDialogs() {
+    await this.app!.evaluate(({ dialog }) => {
       // Native message boxes are drawn by the OS, outside the page. They are held open here, as a
       // user would leave them on screen, until the journey reads and answers them.
       type Box = { title?: string; message: string; detail?: string; buttons: string[]; response?: number };
@@ -130,8 +136,6 @@ export class AitUser {
         return { response: box.response, checkboxChecked: false };
       }) as typeof dialog.showMessageBox;
     });
-    this.window = await this.app.firstWindow();
-    return this.window;
   }
 
   /** The native message boxes on screen, oldest first, as their text and button labels. */

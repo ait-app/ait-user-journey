@@ -103,6 +103,7 @@ let commands = 0;
 export async function runInTerminal(window: Page, command: string) {
   const id = `${Date.now().toString(36)}${(commands += 1)}`;
   const screen = terminalScreen(window);
+  await expect(screen).toContainText(/\S/, { timeout: 60_000 });
   // Focus the terminal the way a user does, by clicking into it.
   await window.locator(".xterm:visible").last().click({ position: { x: 40, y: 20 } });
   // Paste the line as a unit, then submit it. Avoid flooding a remote connection with per-key events.
@@ -233,18 +234,11 @@ export async function countBotTasks(window: Page, title: string) {
   return count;
 }
 
-export async function newTerminal(page: Page) {
-  await page.getByRole("button", { name: "New tab" }).click();
-  await page.getByText("Terminal", { exact: true }).last().click();
-  await expect(page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
-}
-
 export async function appendFromTerminal(page: Page, marker: string, line: string) {
   expect(marker).toMatch(/^\d{8}$/);
   expect(line).toMatch(/^[a-zA-Z0-9-]+$/);
-  const terminal = page.getByRole("textbox", { name: "Terminal input" });
-  await terminal.pressSequentially(`test "$(cat marker.txt)" = ${marker} && echo ${line} >> status.txt`);
-  await terminal.press("Enter");
+  expect(await runInTerminal(page, "cat marker.txt")).toEqual({ code: 0, output: marker });
+  expect(await runInTerminal(page, `echo ${line} >> status.txt`)).toEqual({ code: 0, output: "" });
 }
 
 export async function fileEditor(page: Page, name: string, content: string) {

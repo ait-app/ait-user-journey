@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Phone, nativeText } from "../support/phone.ts";
+import { Phone, nativeText, nativeAction } from "../support/phone.ts";
 
 const setup = {
   platform: "android", appId: "test.ait", sessionUrl: "http://127.0.0.1:4723/session/test-session",
@@ -19,4 +19,7 @@ test("device checks require a local session and distinct workspaces", () => {
   }
   assert.throws(() => new Phone({ ...setup, target: setup.control }), /identical/);
   assert.throws(() => nativeText('" or true()'), /screen label/);
+  assert.throws(() => nativeAction('Deny" or true()'), /screen label/);
+  assert.doesNotMatch(nativeAction("Deny"), /contains/);
+  assert.throws(() => new Phone({ ...setup, backToControl: [] }), /Incomplete/);
 });

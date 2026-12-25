@@ -4,7 +4,7 @@ import { expect } from "@playwright/test";
 import { sendMessage } from "../support/actions";
 import { approval, writeRequest } from "../support/approval";
 import { lab, test } from "../support/lab";
-import { nativeText, Phone } from "../support/phone";
+import { nativeAction, nativeText, Phone } from "../support/phone";
 
 for (const branch of ["A", "B"] as const) {
   const setup = lab.J15?.[branch];
@@ -27,7 +27,7 @@ for (const branch of ["A", "B"] as const) {
         await test.step("1 确认系统权限和手机对照工作区，锁屏前清点通知", async () => {
           await phone.verifyPermission(enabled);
           await phone.activate();
-          await phone.waitFor(nativeText(device.control));
+          await phone.checkInApp(enabled);
           await expect(page.getByLabel("Host status: " + device.host, { exact: true })).toBeVisible();
           await expect(page.getByText(device.target, { exact: true }).first()).toBeVisible();
           await expect(approval(page)).toHaveCount(0);
@@ -47,8 +47,8 @@ for (const branch of ["A", "B"] as const) {
           await phone.unlock();
           if (!enabled) {
             await phone.activate();
-            await phone.tap(nativeText("Open menu"));
-            await phone.tap(nativeText("Task overview"));
+            await phone.tap(nativeAction("Open menu"));
+            await phone.tap(nativeAction("Task overview"));
             await phone.tap(nativeText(mark));
           }
           await phone.waitFor(nativeText(device.host));
@@ -59,7 +59,7 @@ for (const branch of ["A", "B"] as const) {
           expect(status()).toBe("pending\n");
         });
         await test.step("4 手机上拒绝，工作电脑同步结束，目标文件没有写入", async () => {
-          await phone.tap(nativeText("Deny"));
+          await phone.tap(nativeAction("Deny"));
           await expect(approval(page)).toHaveCount(0);
           await expect(page.getByText(/写入被拒绝|denied|declined/i).first()).toBeVisible();
           await expect(page.getByText(request, { exact: true }).filter({ visible: true }).first()).toBeVisible();

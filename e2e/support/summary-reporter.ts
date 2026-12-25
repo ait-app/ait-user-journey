@@ -15,6 +15,16 @@ function firstLine(text: string | undefined) {
   return (text ?? "").replace(/\u001b\[[0-9;]*m/g, "").split("\n").find((line) => line.trim())?.trim() ?? "";
 }
 
+// A lab may fail during a test.step nested inside a Playwright fixture. Only
+// use authored step names, never a locator, secret-bearing URL or API argument.
+function firstFailedStep(steps: TestResult["steps"]): string | undefined {
+  for (const step of steps) {
+    if (step.category === "test.step" && step.error) return step.title;
+    const nested = firstFailedStep(step.steps);
+    if (nested) return nested;
+  }
+}
+
 /** Writes runs/journeys-<version>.md: one row per journey, with failures and observations. */
 export default class SummaryReporter implements Reporter {
   private rows: string[] = [];
@@ -37,7 +47,7 @@ export default class SummaryReporter implements Reporter {
     if (result.status !== "skipped") this.required.delete(test.title);
     const detail = result.status === "skipped"
       ? test.annotations.find((entry) => entry.type === "skip")?.description
-      : result.steps.find((step) => step.category === "test.step" && step.error)?.title;
+      : firstFailedStep(result.steps);
     this.rows.push(`| ${test.title} | ${status} | ${detail ?? ""} | ${Math.round(result.duration / 1000)}s |`);
     if (this.lab) console.log(`[${status}] ${test.title} ${detail ?? ""}`);
     for (const error of result.errors) {

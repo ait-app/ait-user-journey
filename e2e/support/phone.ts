@@ -9,6 +9,8 @@ export type Device = {
   permission: string;
   lockScreen: string;
   notification: string;
+  // Visible navigation controls from Ait's notification page to the control workspace.
+  backToControl?: string[];
   control: string;
   target: string;
   host: string;
@@ -19,6 +21,11 @@ const elementKey = "element-6066-11e4-a52e-4f735466cecf";
 export function nativeText(text: string) {
   if (!text || text.includes('"')) throw new Error("Use a nonempty screen label without double quotes");
   return `//*[contains(@label,"${text}") or contains(@text,"${text}") or contains(@content-desc,"${text}")]`;
+}
+
+export function nativeAction(label: string) {
+  if (!label || label.includes('"')) throw new Error("Use a nonempty screen label without double quotes");
+  return `//*[@label="${label}" or @text="${label}" or @content-desc="${label}"]`;
 }
 
 // Attach to an explicitly prepared real-device Appium session. Do not create a
@@ -32,7 +39,9 @@ export class Phone {
     }
     if (!["android", "ios"].includes(device.platform) || !device.appId || !device.host ||
         !device.target || !device.control || device.control === device.target ||
-        !device.notification || !device.permission || !device.lockScreen) {
+        !device.notification || !device.permission || !device.lockScreen ||
+        (device.backToControl !== undefined && (!Array.isArray(device.backToControl) ||
+          !device.backToControl.length || device.backToControl.some((label) => !label || typeof label !== "string")))) {
       throw new Error("Incomplete phone setup or identical target and control workspaces");
     }
     this.device = device;
@@ -89,6 +98,24 @@ export class Phone {
   async activate() {
     const id = this.device.appId;
     await this.mobile("activateApp", this.device.platform === "ios" ? { bundleId: id } : { appId: id });
+  }
+
+  async checkInApp(enabled: boolean) {
+    await this.waitFor(nativeText("Notification permission"));
+    if (enabled) {
+      await this.waitFor(nativeText("Notifications are allowed by the OS."));
+      await this.waitFor(nativeAction("Granted"));
+    } else {
+      // Until the OS responds the page shows a disabled request button as well.
+      // Check the loaded state without requesting permission or sending a test push.
+      await expect.poll(async () => {
+        const actions = await this.visible(nativeAction("Open Settings") + " | " + nativeAction("Request"));
+        return actions.length === 1 && await this.command<boolean>(actions[0] + "/enabled");
+      }).toBe(true);
+      await this.waitFor(nativeText("Allow notification access before testing"));
+    }
+    for (const label of this.device.backToControl ?? ["Back"]) await this.tap(nativeAction(label));
+    await this.waitFor(nativeText(this.device.control));
   }
 
   isLocked() { return this.mobile<boolean>("isLocked"); }
