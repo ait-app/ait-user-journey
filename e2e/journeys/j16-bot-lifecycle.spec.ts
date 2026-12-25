@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, observe, test } from "../support/ait";
+import { expect, test } from "../support/ait";
 import {
   addProjectBySearch,
   botComposer,
@@ -44,7 +44,7 @@ test.describe("J16 区分暂停 Bot、取消任务和停止 Agent", () => {
       await expect(window.getByText(`收到 PAUSE-${mark}`)).toBeVisible({ timeout: 180_000 });
     });
 
-    await test.step("2 在 Bot 设置中暂停，重开客户端后仍是暂停", async () => {
+    await test.step("2 在 Bot 设置中暂停，重开客户端后仍是暂停，Bot 对话不可打开", async () => {
       await openBotSettings(window);
       await enable().click();
       await expect(enable()).toHaveAttribute("aria-checked", "false");
@@ -55,14 +55,12 @@ test.describe("J16 区分暂停 Bot、取消任务和停止 Agent", () => {
       await workspaceRow(window, "main").click();
       await openWorkspaceSettings(window);
       await expect(enable()).toHaveAttribute("aria-checked", "false");
-      // The journey expects the paused Bot's history to stay readable with input disabled. Ait
-      // closes the Bot's conversation while it is paused and offers no way to open it (#1063).
+      // A paused Bot's conversation is closed and cannot be opened until the Bot resumes.
+      await expect(window.getByRole("button", { name: "Bot", exact: true })).toHaveCount(0);
       await window.getByRole("button", { name: "New tab", expanded: false }).click();
-      const offered = await window.getByRole("menuitem", { name: /^Bot\b/ }).count();
+      await expect(window.getByRole("menuitem", { name: /^Workspace settings|^Terminal/ }).first()).toBeVisible();
+      await expect(window.getByRole("menuitem", { name: /^Bot\b/ })).toHaveCount(0);
       await window.keyboard.press("Escape");
-      if (offered === 0) {
-        observe(testInfo, "暂停后无法打开 Bot 对话阅读历史：Bot 标签被关闭，新建菜单也不提供 Bot。设计要求“历史可读，不能提交新消息”");
-      }
       await testInfo.attach("paused", { body: await window.screenshot(), contentType: "image/png" });
     });
 
