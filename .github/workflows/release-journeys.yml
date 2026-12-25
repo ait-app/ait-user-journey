@@ -29,6 +29,8 @@ env:
 
 jobs:
   journeys:
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -79,14 +81,21 @@ jobs:
           npm exec -- electron-builder --config electron-builder.yml --linux dir --x64 --publish never
           echo "AIT_APP=$PWD/release/linux-unpacked/Ait.bin" >> "$GITHUB_ENV"
           echo "AIT_RELEASE_VERSION=main-$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+      - name: Build the hosted Web client for isolated account and relay journeys
+        if: ${{ !startsWith(env.TARGET, 'release:') }}
+        working-directory: ait
+        run: |
+          npm run build:web-console --workspace=@ait/mobile
+          echo "AIT_SOURCE_DIR=$PWD" >> "$GITHUB_ENV"
       - name: Choose the release
         if: ${{ startsWith(env.TARGET, 'release:') }}
         run: echo "AIT_RELEASE=${TARGET#release:}" >> "$GITHUB_ENV"
       - name: Run journeys
         working-directory: e2e
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: xvfb-run -a npx playwright test
+          AIT_JOURNEY_REQUIRE_RUN: "1"
+          GITHUB_TOKEN: ${{ startsWith(env.TARGET, 'release:') && github.token || '' }}
+        run: xvfb-run -a npx playwright test --forbid-only
       - name: Show app logs of failed journeys
         if: failure()
         run: |

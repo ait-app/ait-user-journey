@@ -1,6 +1,6 @@
 # 自动化用户旅程
 
-Playwright 驱动 **Ait 桌面版** 和同一安装包中的 Web 前端。测试按界面上看到的内容和工作区里的文件验收。不读 Ait 的数据库、日志或私有接口。对应的人工用例见 [journeys/](../journeys/)，判定规则见[测试方案](../TEST_PLAN.md)。
+Playwright 驱动 **Ait 桌面版**、同一安装包中的直连前端和 Web Console。真机通知通过 Appium 驱动系统设置、锁屏界面和 Ait。测试按界面上看到的内容和工作区里的文件验收。不读 Ait 的数据库、日志或私有接口。对应的人工用例见 [journeys/](../journeys/)，判定规则见[测试方案](../TEST_PLAN.md)。
 
 ## 运行
 
@@ -9,6 +9,7 @@ Linux 需要 Node 22+、Python 3.10+、Git 和 `curl`。无显示器时，Electr
 ```sh
 cd e2e
 npm ci
+npm run typecheck && npm run test:helpers
 npx playwright install --with-deps --only-shell chromium
 AIT_APP=/path/to/linux-unpacked/Ait.bin xvfb-run -a npx playwright test   # 测试自己构建的桌面版
 AIT_RELEASE=v0.3.27 xvfb-run -a npx playwright test   # 下载并测试指定的 GitHub Release
@@ -29,6 +30,8 @@ AIT_APP=/path/to/linux-unpacked/Ait.bin npm test -- j22 j23 j24 j25 j26 j27 j28 
 cd ait
 cargo build --locked -p daemon --bin aitd
 npm ci && npm run build:desktop-assets
+npm run build:web-console --workspace=@ait/mobile
+export AIT_SOURCE_DIR="$PWD"
 cd apps/desktop
 AITD_BIN=../../target/debug/aitd node scripts/prepare-daemon.mjs
 npm run build:main
@@ -36,10 +39,12 @@ npm exec -- electron-builder --config electron-builder.yml --linux dir --x64 --p
 # 桌面版位于 apps/desktop/release/linux-unpacked/Ait.bin
 ```
 
-结果写入仓库根目录已忽略的 `runs/`：
+`AIT_SOURCE_DIR` 指向以上 Ait 源码的根目录。J04、J12、J20、J26 在线用例在本机启动 Ait 附带的隔离登录与中继测试服务。用例用浏览器注册、登录并确认 `aitd login` 显示的设备码，独立的主机使用不同用户目录和真实的守护进程。仅有安装包时这四项标记为 `NOT_RUN`。运行专用服务的方式见 [LAB.md](LAB.md)。
+
+结果位于仓库根目录已忽略的 `runs/`。
 
 - `runs/journeys-<版本>.md`：每条测试的状态、最早偏离步骤或未执行原因，以及“发现”列表；
-- `runs/e2e-report/`：Playwright HTML 报告，含失败截图和步骤；
+- `runs/e2e-report/` 为 Playwright HTML 报告，含步骤和手动附加的截图。设置专用服务或实验室账号后，默认仅输出简要报告，避免保存邀请链接和外部身份。
 - `runs/e2e-results/<用例>/app-*.log`：桌面版输出，供排查。
 
 [Journeys](../.github/workflows/release-journeys.yml) 工作流每天 19:00 UTC 从 ait main 构建桌面版并运行默认自动化测试；手动运行时可以指定 ait 的分支或提交，或用 `release:<tag>` 测试已发布版本。结果附在运行页面的摘要和产物里。
@@ -48,9 +53,9 @@ npm exec -- electron-builder --config electron-builder.yml --linux dir --x64 --p
 
 - **FAIL**：违反旅程文档中的必验结果，例如审批看不出要改哪个文件、写入结果和决定不符。同一旅程的多处问题用 `expect.soft` 一并列出，后续步骤继续执行。
 - **观察**：值得人工判断的体验问题，不让运行失败，例如 Linux 上出现 macOS 才有的文案。用 `observe()` 记录。
-- **NOT_RUN** 表示缺少[专用测试环境](LAB.md)。默认的 27 条测试中，16 条运行桌面版，8 条运行直连，另外 3 条需要专用环境。J27 分开报告开关持久化和实际委派。
+- **NOT_RUN** 表示缺少[专用测试环境](LAB.md)。38 条用例中，源码构建默认执行 31 条（16 条桌面、11 条直连、4 条 Web 登录与中继）。另 7 条需要专用环境。J27 的开关持久化和实际委派分开报告。
 
-直连结果只覆盖该构建上的相应行为，托管 Web、登录授权和手机真机另测。
+自动化覆盖 J01–J30 全部 33 个分支和探索项 E01。每条只对实际运行的环境负责，124 个设备组合见[矩阵](../README.md)。
 
 Ait 启动时读取登录 shell 的环境。桌面旅程用户的登录 shell 是 [support/user-shell](support/user-shell)：不读系统和个人 profile，PATH 就是旅程给的那一份，不受跑测试的机器上装了什么影响。
 
@@ -76,28 +81,35 @@ AIT_JOURNEY_REAL_AGENT=1 AIT_JOURNEY_PROVIDER=Codex AIT_JOURNEY_MODEL="<模型�
 | --- | --- |
 | E01 | 专用环境按预定到期和恢复时间核对远端限制、本机写入及历史延续。仅用于产品探索 |
 | J01 | 全部步骤（Linux 桌面版） |
-| J02-A / J02-B | 单台桌面完成：从任务总览允许或拒绝写入，核对会话、文件和重启后的状态。换到 Mobile、Web 的接力仍需人工 |
+| J02-A / J02-B | 从桌面任务总览允许或拒绝写入并重启核对。另用三个独立浏览器上下文发起、在窄屏端决定、从第三端核对真实 Git Diff 和刷新结果。原生手机另测 |
 | J03 | 全部步骤（Desktop）：在工作区设置启用 Bot，Bot 新建 Agent 读文件并转告；关闭标签、切换工作区后找回对话和任务；用户把任务标记完成后从最近关闭的任务找回。Web、Mobile 仍需人工 |
+| J04 | 空账号注册登录，核对无主机提示，通过设备码授权，检查原工作区、终端路径和文件，刷新后确认只有一台主机 |
 | J05 | 全部步骤：重名目录被拒，新目录的终端 `pwd`、写入、重启后复查都在界面终端中完成 |
 | J06 | 全部步骤：用户起初没有任何 Agent CLI（`user.launch({ agent: false })`），之后把替身装进 `~/.local/bin`（`user.installAgent()`），在 设置 → Providers 刷新后回到原项目 |
 | J07 | 全部步骤，“终端检查”改为直接检查工作区文件 |
+| J08 | 切断远端已有连接，工作电脑批准并核对 Diff，原端自动重连后再刷新，无重复请求或写入 |
 | J09 | 全部步骤：在 Bot 设置关闭“Create agents”后委派被拒且没有任务和执行者，重新打开后旧请求不自动补做，新请求只委派一次 |
-| J10 | 步骤 1、2、4、5（跳过在终端中执行 `pwd`） |
+| J10 | 无效目录报错、修正、在终端执行 `pwd`、重复添加和重启去重 |
 | J11 | 全部步骤：从 GitHub 克隆本仓库（可用 `AIT_JOURNEY_CLONE_REPO` 换成其他公开仓库），预期分支、提交和 README 首行在开始时从远端读取；需要能访问 github.com |
+| J12 | 同一账号下两台真实主机均有 demo，按别名切换，仅 H2 写入，检查两边文件和 Git 状态 |
 | J13 | 全部步骤：原目录和两个新工作树的终端分别核对路径、分支、提交和变更，切换后不串 |
 | J14 | 全部步骤：两轮消息在同一会话，用户在界面终端亲自运行 `sh verify.sh` 看 FAIL/PASS 和退出码 |
+| J15-A / J15-B | 使用专用真机核对通知权限，分别从真实锁屏通知和禁用通知后的任务总览进入，手机拒绝后工作电脑同步 |
 | J16-A | 全部步骤：用“Enable Bot”开关暂停和恢复，暂停期间 Bot 对话关闭且不可打开 |
 | J16-B | 全部步骤：取消任务的提示是系统原生对话框；取消后执行者仍在运行，在执行者会话单独停止 |
+| J17 | 通过专用 Telegram Web K 私聊交办，对照两端消息、Ait 历史和关联 Agent，60 秒内无误投或重投 |
 | J18 | 全部步骤：先在 设置 → Overview 打开“Keep daemon running after quit”，用固定间隔、只运行 1 次的计划，关闭客户端期间按时执行，重开后核对文件和 Finished 列表 |
+| J19 | 在隔离服务邀请只读访客，验证原会话、终端输出和输入限制，撤回后核对原页和旧链接 |
+| J20 | 在同一浏览器退出并换账号，检查主机、任务、历史、搜索、后退和旧链接，另一客户端验证原账号仍可用 |
 | J21 | 全部步骤：工作树有未提交修改时归档先弹确认框（系统原生对话框，由 `user.nativeDialogs()` 读取、`answerNativeDialog()` 点击），取消后修改仍在，确认后只收起目标 |
 | J22 | 运行中排队、修改、保留草稿，重开后核对请求与文件 |
 | J23 | 外部改写、保留未保存内容、取消与确认重载、合并保存 |
 | J24 | 两个客户端中仅一端离线，拒绝旧请求并发起新审批，恢复后观察 60 秒再批准 |
 | J25 | 替身 CLI 创建两段历史，只导入一段，追问核对原代号和正确目录中的数字 |
-| J26 | 直连独立 `aitd`，停止并重启，使用工作区终端两次写入，核对完整文件。设备登录与注销另测 |
+| J26 | 直连独立 `aitd`，停止并重启，使用工作区终端两次写入，核对完整文件。另用在线服务通过设备登录后停机、重启、确认无需再次授权 |
 | J27 | 默认核对开关初值、跨客户端保存与撤销。双主机测试另验拒绝、授权和远端回报 |
 | J28 | 专用环境移除群成员，核对 Agent 停止、旧页与刷新后的权限、留组成员原终端写入。用共享文件观察新内容，终端旁观和输入限制另测 |
 | J29 | 计划间隔缩为 25 秒，手动成功后跨过两个间隔，核实历史和文件均只有一次 |
 | J30 | 第一个客户端发起 Bot 委派，另一个回答，核实原执行者的结果、任务历史和 Bot 转述 |
 
-新增旅程时，在 `journeys/` 下按文档步骤写 `test.step`，定位元素只用界面上可见的文字和角色。
+新增旅程时在 `e2e/journeys/` 添加对应的 `jNN-*.spec.ts`，测试标题以矩阵分支 ID 和空格开头。按文档步骤写 `test.step`，优先定位可见的文字和角色。`npm run test:helpers` 分别在源码与安装包模式下用 Playwright 收集用例，检查缺失的分支和意外跳过。CI 还会拒绝 `.only` 和运行时跳过的必跑用例。

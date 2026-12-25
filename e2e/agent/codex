@@ -177,6 +177,9 @@ def report(agent, turn):
     else:
         found = re.search(r"的内容是：(\d+)", activity) or re.search(r"命令输出：([^\"]*)", activity)
         reply = (f"Agent {agent} 汇报：{found.group(0)}" if found else f"Agent {agent} 已结束，没有找到它的汇报。")
+        title = load(current)["memory"].get("delegated", {}).get(agent, "")
+        if title.startswith("J17-"):
+            reply = f"{title} {reply}"
     if pending and pending.get("turn") == turn:
         finish(reply)
 

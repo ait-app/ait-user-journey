@@ -3,7 +3,7 @@ import path from "node:path";
 import { sendMessage } from "../support/actions";
 import { expect, openDemo, startChat, test } from "../support/direct";
 
-test("J24 离线旧审批不能改变已拒绝的操作或批准下一条", async ({ host }) => {
+test("J24 离线旧审批不能改变已拒绝的操作或批准下一条", async ({ host, remote: link }) => {
   const { demo } = host.user.demo();
   const status = () => readFileSync(path.join(demo, "status.txt"), "utf8");
   const suffix = Date.now().toString(36);
@@ -11,7 +11,7 @@ test("J24 离线旧审批不能改变已拒绝的操作或批准下一条", asyn
   const next = "NEXT-" + suffix;
   const request = (mark: string) => "仅在 status.txt 末尾追加一行 " + mark + "，拒绝后不重试。";
   const owner = await host.connect();
-  const remote = await host.connect();
+  const remote = link.page;
   const allow = { name: "Allow once", exact: true };
   const remoteAllow = remote.getByRole("button", allow);
   const ownerAllow = owner.getByRole("button", allow);
@@ -21,7 +21,7 @@ test("J24 离线旧审批不能改变已拒绝的操作或批准下一条", asyn
     await openDemo(remote);
     await expect(remote.getByText(old).first()).toBeVisible();
     await expect(remoteAllow).toBeVisible();
-    await remote.context().setOffline(true);
+    link.setOffline(true);
   });
   await test.step("2 主端拒绝 OLD，再发起 NEXT", async () => {
     await owner.getByRole("button", { name: "Deny", exact: true }).click();
@@ -37,7 +37,9 @@ test("J24 离线旧审批不能改变已拒绝的操作或批准下一条", asyn
       await expect(remote.getByText(old).first()).toBeVisible();
       await remoteAllow.click();
     }
-    await remote.context().setOffline(false);
+    await expect(ownerAllow).toBeEnabled();
+    expect(status()).toBe("pending\n");
+    link.setOffline(false);
     await expect(remote.getByText(next).first()).toBeVisible({ timeout: 60_000 });
     await expect(remote.getByText("写入被拒绝").first()).toBeVisible();
     await expect(remoteAllow).toHaveCount(1);
@@ -61,6 +63,7 @@ test("J24 离线旧审批不能改变已拒绝的操作或批准下一条", asyn
     }
     await remote.reload();
     await expect(remote.getByText("末尾追加 " + next).first()).toBeVisible();
+    await expect(remote.getByRole("button", { name: "Rewind to this message" })).toHaveCount(2);
     expect(status()).toBe("pending\n" + next + "\n");
     expect(host.user.gitStatus(demo)).toBe("M status.txt");
   });

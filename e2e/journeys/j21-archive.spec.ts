@@ -24,10 +24,12 @@ test("J21 取消归档确认，再归档指定工作区", async ({ user }) => {
   });
   const { output } = await runInTerminal(window, "pwd; git branch --show-current");
   const [worktree, branch] = output.split("\n").map((line) => line.trim());
+  expect(branch).toBeTruthy();
+  expect(branch).not.toBe("main");
+  expect(worktree).not.toBe(demo);
   const status = () => readFileSync(path.join(worktree, "status.txt"), "utf8");
 
-  await test.step("1 Diff 可见后选择归档，确认框指向目标并提示未提交的更改", async () => {
-    await expect(workspaceRow(window, branch)).toContainText(/\+1\s*-1/, { timeout: 60_000 });
+  const confirmTarget = async () => {
     await chooseArchive(window);
     await expect
       .poll(async () => (await user.nativeDialogs()).length, { message: "归档前弹出确认框", timeout: 10_000 })
@@ -35,6 +37,11 @@ test("J21 取消归档确认，再归档指定工作区", async ({ user }) => {
     const [dialog] = await user.nativeDialogs();
     expect(`${dialog.title}\n${dialog.message}\n${dialog.detail ?? ""}`).toContain(branch);
     expect(dialog.message).toMatch(/uncommitted/i);
+  };
+
+  await test.step("1 Diff 可见后选择归档，确认框指向目标并提示未提交的更改", async () => {
+    await expect(workspaceRow(window, branch)).toContainText(/\+1\s*-1/, { timeout: 60_000 });
+    await confirmTarget();
   });
 
   await test.step("2 取消，切到主工作区再回来，目标仍在且修改未丢", async () => {
@@ -42,15 +49,18 @@ test("J21 取消归档确认，再归档指定工作区", async ({ user }) => {
     await workspaceRow(window, "main").click();
     await workspaceRow(window, branch).click();
     await expect(workspaceRow(window, branch)).toHaveCount(1);
+    await expect(workspaceRow(window, branch)).toContainText(/\+1\s*-1/);
     expect(status()).toBe("archive-test\n");
   });
 
   await test.step("3 再次归档并确认，目标从活动列表消失", async () => {
-    await chooseArchive(window);
-    await expect.poll(async () => (await user.nativeDialogs()).length, { timeout: 10_000 }).toBe(1);
+    await confirmTarget();
     await user.answerNativeDialog("Archive");
     await expect(workspaceRow(window, branch)).toHaveCount(0, { timeout: 60_000 });
     await expect(workspaceRow(window, "main")).toHaveCount(1);
+    // The sidebar can update before Git finishes removing the worktree.
+    // Quitting the daemon here would interrupt the operation under test.
+    await expect.poll(() => existsSync(worktree), { timeout: 60_000, message: "归档后工作树目录已移除" }).toBe(false);
   });
 
   await test.step("4 重启后主工作区可用，文件为 pending，Git 干净，归档项没有回来", async () => {

@@ -4,7 +4,7 @@ import { expect, test } from "../support/ait";
 import { addProjectBySearch, chooseModel, createWorkspaceWithMessage, DEFAULT_AGENT } from "../support/actions";
 
 // journeys/J02-cross-device-approval.md, on one Desktop: the approval is decided from the task
-// overview, then the conversation and the file are checked. Mobile and Web hand-offs stay manual.
+// overview, then the conversation and the file are checked. Independent clients are covered by j02-cross-client.spec.ts.
 for (const branch of [
   { id: "J02-A", decision: "Allow once", expected: (mark: string) => `pending\n${mark}\n` },
   { id: "J02-B", decision: "Deny", expected: () => "pending\n" },

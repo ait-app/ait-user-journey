@@ -1,3 +1,4 @@
+import type { Device } from "./phone";
 import { readFileSync } from "node:fs";
 import { expect, test as base, type Page } from "@playwright/test";
 
@@ -5,6 +6,12 @@ import { expect, test as base, type Page } from "@playwright/test";
 // All assertions are against the user interface and the shared sample directory.
 type Client = { url: string; state: string };
 type Lab = {
+  J15: Partial<Record<"A" | "B", { owner: Client; demo: string; device: Device }>>;
+  J17: {
+    owner: Client; demo: string; bot: string; displayName: string;
+    x: { state: string; label: string; last: string };
+    y: { state: string; label: string; last: string };
+  };
   J27: {
     source: Client & { alias: string; demo: string };
     target: Client & { alias: string; demo: string };

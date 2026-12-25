@@ -6,10 +6,28 @@ import { _electron, test as base, type ElectronApplication, type Page, type Test
 
 const REPO = path.resolve(import.meta.dirname, "../..");
 export const STAND_IN = path.resolve(import.meta.dirname, "../agent");
+// macOS's per-user TMPDIR can wrap a single worktree path over two terminal
+// rows. Use the canonical, short temporary directory and a private mkdtemp.
+export const TEMP_ROOT = process.platform === "darwin" ? "/private/tmp" : tmpdir();
 
 // Agent CLIs a developer machine or runner may have installed. A journey's user has only the
 // Agent the journey gives them, so these directories are left off the app's PATH.
-const AGENT_CLIS = ["claude", "codex", "opencode", "gemini", "agy", "pi", "qwen", "kimi"];
+const AGENT_CLIS = ["claude", "codex", "opencode", "gemini", "agy", "pi", "qwen", "kimi", "omp", "mcode", "dsh"];
+
+// Several providers also search absolute install locations, e.g. Homebrew's
+// agy. A fresh user's empty bin directory keeps that discovery isolated too.
+export function isolatedProviders(home: string) {
+  const bin = path.join(home, ".local/bin");
+  return {
+    AIT_SERVER_ANTIGRAVITY_BIN: path.join(bin, "agy"),
+    AIT_SERVER_CLAUDE_BIN: path.join(bin, "claude"),
+    AIT_SERVER_DEEPSEEK_HARNESS_BIN: path.join(bin, "dsh"),
+    AIT_SERVER_MINIMAX_CODE_BIN: path.join(bin, "mcode"),
+    AIT_SERVER_OMP_BIN: path.join(bin, "omp"),
+    AIT_SERVER_OPENCODE_BIN: path.join(bin, "opencode"),
+    AIT_SERVER_PI_BIN: path.join(bin, "pi"),
+  };
+}
 
 // System directories hold the tools the app and the stand-in need (python3, git, sh), so they
 // are always kept, even where a runner image also installs an Agent CLI there.
@@ -62,6 +80,8 @@ export class AitUser {
       ],
       env: {
         ...process.env,
+        // Use xterm's text renderer on GPU-equipped Macs, as on the Linux runner.
+        ...(process.platform === "darwin" && { AIT_ELECTRON_FLAGS: "--disable-gpu --disable-webgl --disable-webgl2 --disable-software-rasterizer" }),
         HOME: this.home,
         AIT_ELECTRON_USER_DATA_DIR: path.join(this.home, "electron"),
         AIT_SERVER_DATA_DIR: path.join(this.home, "host"),
@@ -77,7 +97,10 @@ export class AitUser {
         // The scripted stand-in plays the user's Codex CLI unless a real Agent is requested.
         // ~/.local/bin is where the user installs command-line tools themselves.
         PATH: [path.join(this.home, ".local/bin"), userPath(realAgent, agent)].join(path.delimiter),
-        ...(!realAgent && agent && { AIT_SERVER_CODEX_BIN: path.join(STAND_IN, "codex") }),
+        ...(!realAgent && {
+          ...isolatedProviders(this.home),
+          AIT_SERVER_CODEX_BIN: agent ? path.join(STAND_IN, "codex") : path.join(this.home, ".local/bin/codex"),
+        }),
         SHELL: path.resolve(import.meta.dirname, "user-shell"),
         AIT_JOURNEY_AGENT_ASKS: this.agentAsks ? "1" : "0",
         AIT_JOURNEY_AGENT_STATE: path.join(this.home, ".journey-agent"),
@@ -182,7 +205,7 @@ export class AitUser {
    * temporary directory, outside this checkout, so it is not inside another Git repository.
    */
   demo(): Demo {
-    const root = this.sampleRoot ?? mkdtempSync(path.join(tmpdir(), "ait-journey-"));
+    const root = this.sampleRoot ?? mkdtempSync(path.join(TEMP_ROOT, "ait-journey-"));
     const parent = execFileSync("python3", [path.join(REPO, "tools/prepare.py"), "fixture", "--parent", root])
       .toString()
       .trim()
@@ -196,7 +219,7 @@ export class AitUser {
 export const test = base.extend<{ user: AitUser }>({
   user: async ({}, use, testInfo) => {
     // A short home keeps paths such as worktrees on one terminal line, as on a real machine.
-    const user = new AitUser(path.join(mkdtempSync(path.join(tmpdir(), "ait-journey-home-")), "home"), testInfo.outputPath());
+    const user = new AitUser(path.join(mkdtempSync(path.join(TEMP_ROOT, "ait-journey-home-")), "home"), testInfo.outputPath());
     await use(user);
     if (user.app && testInfo.status !== testInfo.expectedStatus) {
       await testInfo.attach("last-screen", {

@@ -105,7 +105,9 @@ export async function runInTerminal(window: Page, command: string) {
   const screen = terminalScreen(window);
   // Focus the terminal the way a user does, by clicking into it.
   await window.locator(".xterm:visible").last().click({ position: { x: 40, y: 20 } });
-  await window.keyboard.type(`echo BEGIN-${id}; ${command}; echo END-${id}-$?\n`);
+  // Paste the line as a unit, then submit it. Avoid flooding a remote connection with per-key events.
+  await window.keyboard.insertText(`echo BEGIN-${id}; ${command}; echo END-${id}-$?`);
+  await window.keyboard.press("Enter");
   const end = new RegExp(`\\nEND-${id}-(\\d+)`);
   let text = "";
   await expect
@@ -126,7 +128,8 @@ export async function runInTerminal(window: Page, command: string) {
 /** In an open workspace: New tab → Terminal. */
 export async function openTerminalTab(window: Page) {
   // A restored tab can also be titled "New tab"; the menu button is the one that expands.
-  await window.getByRole("button", { name: "New tab", expanded: false }).click();
+  // The Explorer sidebar can have its own New tab button after the main workspace.
+  await window.getByRole("button", { name: "New tab", expanded: false }).first().click();
   await window.getByRole("menuitem", { name: /^Terminal\b/ }).click();
   await expect(terminalScreen(window)).toBeVisible({ timeout: 60_000 });
 }
@@ -146,7 +149,8 @@ export async function openWorkspaceSettings(window: Page) {
   // The workspace has one settings tab; the menu offers it only while it is closed.
   const tab = window.getByRole("button", { name: "Workspace settings", exact: true });
   if (await tab.isVisible()) return tab.click();
-  await window.getByRole("button", { name: "New tab", expanded: false }).click();
+  // The Explorer sidebar can have its own New tab button after the main workspace.
+  await window.getByRole("button", { name: "New tab", expanded: false }).first().click();
   await window.getByRole("menuitem", { name: /^Workspace settings/ }).click();
 }
 
@@ -243,14 +247,20 @@ export async function appendFromTerminal(page: Page, marker: string, line: strin
   await terminal.press("Enter");
 }
 
-export async function statusEditor(page: Page) {
+export async function fileEditor(page: Page, name: string, content: string) {
   const show = page.getByRole("button", { name: "Open Explorer sidebar" });
   const files = page.getByRole("button", { name: "Browse workspace files" });
   await expect(show.or(files).first()).toBeVisible();
   if (await show.isVisible()) await show.click();
   await files.click();
-  await page.getByText("status.txt", { exact: true }).first().click();
-  const editor = page.getByRole("textbox").filter({ hasText: "pending" });
+  // The tree follows the conversation, which can also link to the file.
+  await expect(page.getByRole("button", { name: "Refresh files", exact: true })).toBeVisible();
+  await page.getByText(name, { exact: true }).filter({ visible: true }).last().click();
+  const editor = page.getByRole("textbox").filter({ hasText: content });
   await expect(editor).toBeVisible();
   return editor;
+}
+
+export function statusEditor(page: Page) {
+  return fileEditor(page, "status.txt", "pending");
 }
