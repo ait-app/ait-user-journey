@@ -1,6 +1,8 @@
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { Page } from "@playwright/test";
+import type { Page, TestInfo } from "@playwright/test";
+import { browserConfirmation, type Confirm, desktopConfirmation } from "../support/confirmation";
+import { test as direct } from "../support/direct";
 import { expect, test } from "../support/ait";
 import {
   addProjectBySearch,
@@ -86,55 +88,62 @@ test.describe("J16 区分暂停 Bot、取消任务和停止 Agent", () => {
   });
 
   test("J16-B 取消任务后单独停止执行者", async ({ user }, testInfo) => {
-    test.setTimeout(8 * 60_000);
-    const { demo } = user.demo();
-    const task = `J16B-${Date.now().toString(36)}`;
-    const file = (name: string) => existsSync(path.join(demo, name));
-    // The Agent runs without asking, as Codex does for a command its sandbox allows.
     const window = await user.launch({ agentAsks: false });
-    const agentTab = window.getByRole("button", { name: task, exact: true });
-
-    await test.step("1 让 Bot 新建 Agent 运行等待脚本，打开任务和执行者", async () => {
-      await prepareBot(window, demo);
-      await sendToBot(window, `任务 ${task}。请新建一个 Agent 在当前工作区前台执行 sh wait.sh A 并等待真实输出。不要创建 release 文件，不要重试，也不要自行停止它。`);
-      await expect.poll(() => file("started-A"), { timeout: 180_000 }).toBe(true);
-      expect(file("release-A")).toBe(false);
-      await openBotTasks(window);
-      await expect(botTaskRow(window, task)).toHaveCount(1);
-      await expect(botTaskRow(window, task)).toHaveAccessibleName(/In progress/);
-      await botTaskRow(window, task).click();
-      await expect(window.getByRole("dialog").getByRole("link", { name: task })).toBeVisible();
-    });
-
-    await test.step("2 在任务详情取消任务：提示说明执行者需另行停止，任务显示已取消", async () => {
-      await window.getByRole("dialog").getByRole("button", { name: "Cancel task" }).click();
-      await expect.poll(() => user.nativeDialogs().then((boxes) => boxes.length), { timeout: 15_000 }).toBe(1);
-      const [box] = await user.nativeDialogs();
-      expect(`${box.message} ${box.detail ?? ""}`).toMatch(/agents keep running/i);
-      await user.answerNativeDialog("Cancel task");
-      await expect(window.getByRole("dialog").getByText("Cancelled", { exact: true })).toBeVisible({ timeout: 30_000 });
-      await testInfo.attach("cancelled", { body: await window.screenshot(), contentType: "image/png" });
-      await window.keyboard.press("Escape");
-    });
-
-    await test.step("3 打开同一个 Agent：任务已取消，它仍在运行", async () => {
-      await agentTab.click();
-      expect(file("started-A")).toBe(true);
-      expect(file("release-A")).toBe(false);
-      await expect(window.getByRole("button", { name: "1 task running" })).toBeVisible();
-    });
-
-    await test.step("4 在执行者会话停止它，任务仍为已取消，没有第二个委派", async () => {
-      await window.getByRole("button", { name: /^Stop/ }).filter({ visible: true }).first().click();
-      await expect(window.getByRole("button", { name: "No tasks running" })).toBeVisible({ timeout: 60_000 });
-      await openBotConversation(window);
-      await openBotTasks(window);
-      await expect(botTaskRow(window, task)).toHaveCount(1);
-      await expect(botTaskRow(window, task)).toHaveAccessibleName(/Cancelled/);
-      await window.keyboard.press("Escape");
-      await expect(window.getByText(/^已为“.*”新建 Agent/)).toHaveCount(1);
-      // Release the script only now, so a late second run would show up as started again.
-      writeFileSync(path.join(demo, "release-A"), "");
-    });
+    await cancelTask(window, user.demo().demo, await desktopConfirmation(user), testInfo);
   });
 });
+
+direct.describe("浏览器确认框", () => {
+  direct.use({ scenario: "unattended" });
+  direct("J16-B Web 取消任务后单独停止执行者", async ({ host }, testInfo) => {
+    const page = await host.connect();
+    await cancelTask(page, host.user.demo().demo, browserConfirmation(page), testInfo);
+  });
+});
+
+async function cancelTask(window: Page, demo: string, confirm: Confirm, testInfo: TestInfo) {
+  testInfo.setTimeout(8 * 60_000);
+  const task = `J16B-${Date.now().toString(36)}`;
+  const file = (name: string) => existsSync(path.join(demo, name));
+  const agentTab = window.getByRole("button", { name: task, exact: true });
+
+  await test.step("1 让 Bot 新建 Agent 运行等待脚本，打开任务和执行者", async () => {
+    await prepareBot(window, demo);
+    await sendToBot(window, `任务 ${task}。请新建一个 Agent 在当前工作区前台执行 sh wait.sh A 并等待真实输出。不要创建 release 文件，不要重试，也不要自行停止它。`);
+    await expect.poll(() => file("started-A"), { timeout: 180_000 }).toBe(true);
+    expect(file("release-A")).toBe(false);
+    await openBotTasks(window);
+    await expect(botTaskRow(window, task)).toHaveCount(1);
+    await expect(botTaskRow(window, task)).toHaveAccessibleName(/In progress/);
+    await botTaskRow(window, task).click();
+    await expect(window.getByRole("dialog").getByRole("link", { name: task })).toBeVisible();
+  });
+
+  await test.step("2 在任务详情取消任务：提示说明执行者需另行停止，任务显示已取消", async () => {
+    const cancel = window.getByRole("dialog").getByRole("button", { name: "Cancel task" });
+    await confirm(() => cancel.click(), "Cancel task", (text) => expect(text).toMatch(/agents keep running/i));
+    await expect(window.getByRole("dialog").getByText("Cancelled", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await testInfo.attach("cancelled", { body: await window.screenshot(), contentType: "image/png" });
+    await window.keyboard.press("Escape");
+  });
+
+  await test.step("3 打开同一个 Agent：任务已取消，它仍在运行", async () => {
+    await agentTab.click();
+    expect(file("started-A")).toBe(true);
+    expect(file("release-A")).toBe(false);
+    await expect(window.getByRole("button", { name: "1 task running" })).toBeVisible();
+  });
+
+  await test.step("4 在执行者会话停止它，任务仍为已取消，没有第二个委派", async () => {
+    await window.getByRole("button", { name: /^Stop/ }).filter({ visible: true }).first().click();
+    await expect(window.getByRole("button", { name: "No tasks running" })).toBeVisible({ timeout: 60_000 });
+    await openBotConversation(window);
+    await openBotTasks(window);
+    await expect(botTaskRow(window, task)).toHaveCount(1);
+    await expect(botTaskRow(window, task)).toHaveAccessibleName(/Cancelled/);
+    await window.keyboard.press("Escape");
+    await expect(window.getByText(/^已为“.*”新建 Agent/)).toHaveCount(1);
+    // Release the script only now, so a late second run would show up as started again.
+    writeFileSync(path.join(demo, "release-A"), "");
+  });
+}

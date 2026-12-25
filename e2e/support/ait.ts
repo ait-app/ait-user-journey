@@ -5,17 +5,35 @@ import path from "node:path";
 import { _electron, test as base, type ElectronApplication, type Page, type TestInfo } from "@playwright/test";
 
 const REPO = path.resolve(import.meta.dirname, "../..");
-const STAND_IN = path.resolve(import.meta.dirname, "../agent");
+export const STAND_IN = path.resolve(import.meta.dirname, "../agent");
+// macOS's per-user TMPDIR can wrap a single worktree path over two terminal
+// rows. Use the canonical, short temporary directory and a private mkdtemp.
+export const TEMP_ROOT = process.platform === "darwin" ? "/private/tmp" : tmpdir();
 
 // Agent CLIs a developer machine or runner may have installed. A journey's user has only the
 // Agent the journey gives them, so these directories are left off the app's PATH.
-const AGENT_CLIS = ["claude", "codex", "opencode", "gemini", "agy", "pi", "qwen", "kimi"];
+const AGENT_CLIS = ["claude", "codex", "opencode", "gemini", "agy", "pi", "qwen", "kimi", "omp", "mcode", "dsh"];
+
+// Several providers also search absolute install locations, e.g. Homebrew's
+// agy. A fresh user's empty bin directory keeps that discovery isolated too.
+export function isolatedProviders(home: string) {
+  const bin = path.join(home, ".local/bin");
+  return {
+    AIT_SERVER_ANTIGRAVITY_BIN: path.join(bin, "agy"),
+    AIT_SERVER_CLAUDE_BIN: path.join(bin, "claude"),
+    AIT_SERVER_DEEPSEEK_HARNESS_BIN: path.join(bin, "dsh"),
+    AIT_SERVER_MINIMAX_CODE_BIN: path.join(bin, "mcode"),
+    AIT_SERVER_OMP_BIN: path.join(bin, "omp"),
+    AIT_SERVER_OPENCODE_BIN: path.join(bin, "opencode"),
+    AIT_SERVER_PI_BIN: path.join(bin, "pi"),
+  };
+}
 
 // System directories hold the tools the app and the stand-in need (python3, git, sh), so they
 // are always kept, even where a runner image also installs an Agent CLI there.
 const SYSTEM_DIRS = new Set(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
 
-function userPath(realAgent: boolean, standIn: boolean) {
+export function userPath(realAgent: boolean, standIn: boolean) {
   const entries = (process.env.PATH ?? "").split(path.delimiter);
   const kept = entries.filter(
     (entry) => realAgent || SYSTEM_DIRS.has(entry) || !AGENT_CLIS.some((name) => existsSync(path.join(entry, name))),
@@ -38,6 +56,7 @@ export class AitUser {
   constructor(
     readonly home: string,
     private readonly output: string,
+    private readonly sampleRoot?: string,
   ) {
     mkdirSync(home, { recursive: true });
   }
@@ -54,10 +73,19 @@ export class AitUser {
     const realAgent = process.env.AIT_JOURNEY_REAL_AGENT === "1";
     this.app = await _electron.launch({
       executablePath: process.env.AIT_APP!,
-      args: process.env.CI || process.getuid?.() === 0 ? ["--no-sandbox"] : [],
+      args: [
+        "--lang=en-US",
+        ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
+        ...(process.env.CI || process.getuid?.() === 0 ? ["--no-sandbox"] : []),
+      ],
       env: {
         ...process.env,
+        // Use xterm's text renderer on GPU-equipped Macs, as on the Linux runner.
+        ...(process.platform === "darwin" && { AIT_ELECTRON_FLAGS: "--disable-gpu --disable-webgl --disable-webgl2 --disable-software-rasterizer" }),
         HOME: this.home,
+        AIT_ELECTRON_USER_DATA_DIR: path.join(this.home, "electron"),
+        AIT_SERVER_DATA_DIR: path.join(this.home, "host"),
+        AIT_TEST_APP_NAME: "Ait Journeys",
         XDG_CONFIG_HOME: path.join(this.home, ".config"),
         XDG_DATA_HOME: path.join(this.home, ".local/share"),
         XDG_STATE_HOME: path.join(this.home, ".local/state"),
@@ -69,6 +97,10 @@ export class AitUser {
         // The scripted stand-in plays the user's Codex CLI unless a real Agent is requested.
         // ~/.local/bin is where the user installs command-line tools themselves.
         PATH: [path.join(this.home, ".local/bin"), userPath(realAgent, agent)].join(path.delimiter),
+        ...(!realAgent && {
+          ...isolatedProviders(this.home),
+          AIT_SERVER_CODEX_BIN: agent ? path.join(STAND_IN, "codex") : path.join(this.home, ".local/bin/codex"),
+        }),
         SHELL: path.resolve(import.meta.dirname, "user-shell"),
         AIT_JOURNEY_AGENT_ASKS: this.agentAsks ? "1" : "0",
         AIT_JOURNEY_AGENT_STATE: path.join(this.home, ".journey-agent"),
@@ -78,7 +110,13 @@ export class AitUser {
     const log = createWriteStream(path.join(this.output, `app-${this.launches}.log`));
     this.app.process().stdout?.pipe(log);
     this.app.process().stderr?.pipe(log);
-    await this.app.evaluate(({ dialog }) => {
+    this.window = await this.app.firstWindow();
+    return this.window;
+  }
+
+  /** Opt in only for the two desktop journeys that answer an OS-owned prompt. */
+  async observeNativeDialogs() {
+    await this.app!.evaluate(({ dialog }) => {
       // Native message boxes are drawn by the OS, outside the page. They are held open here, as a
       // user would leave them on screen, until the journey reads and answers them.
       type Box = { title?: string; message: string; detail?: string; buttons: string[]; response?: number };
@@ -98,8 +136,6 @@ export class AitUser {
         return { response: box.response, checkboxChecked: false };
       }) as typeof dialog.showMessageBox;
     });
-    this.window = await this.app.firstWindow();
-    return this.window;
   }
 
   /** The native message boxes on screen, oldest first, as their text and button labels. */
@@ -173,7 +209,7 @@ export class AitUser {
    * temporary directory, outside this checkout, so it is not inside another Git repository.
    */
   demo(): Demo {
-    const root = mkdtempSync(path.join(tmpdir(), "ait-journey-"));
+    const root = this.sampleRoot ?? mkdtempSync(path.join(TEMP_ROOT, "ait-journey-"));
     const parent = execFileSync("python3", [path.join(REPO, "tools/prepare.py"), "fixture", "--parent", root])
       .toString()
       .trim()
@@ -187,7 +223,7 @@ export class AitUser {
 export const test = base.extend<{ user: AitUser }>({
   user: async ({}, use, testInfo) => {
     // A short home keeps paths such as worktrees on one terminal line, as on a real machine.
-    const user = new AitUser(path.join(mkdtempSync(path.join(tmpdir(), "ait-journey-home-")), "home"), testInfo.outputPath());
+    const user = new AitUser(path.join(mkdtempSync(path.join(TEMP_ROOT, "ait-journey-home-")), "home"), testInfo.outputPath());
     await use(user);
     if (user.app && testInfo.status !== testInfo.expectedStatus) {
       await testInfo.attach("last-screen", {

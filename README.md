@@ -2,7 +2,9 @@
 
 围绕三件事验收 Ait：用户能在**正确的主机和目录**开始工作，能在**换设备或中断后**继续同一件事，能**控制并核实** Agent 和 Bot 做过的操作。
 
-这里记录测试设计。其中 J01、J02、J03、J05、J06、J07、J09、J10、J11、J13、J14、J16、J18、J21 已有[自动化版本](e2e/README.md)，每天对 ait main 的构建运行。参考基线为 Ait 0.3.16 附近的中文界面与使用指南（产品仓库 `66ec138ae`，指南仓库 `823f23a`）。执行时记录实际版本。
+[自动化测试](e2e/README.md)已为 J01–J30 的 33 个分支及探索项 E01 编写黑盒用例。PR 和每日构建运行桌面、直连和隔离的 Web 登录与中继测试。真机推送、外部聊天、分享与撤权、跨主机委派和试用到期需要[专用环境](e2e/LAB.md)，未执行项单独列出。完整的设备组合仍按下方矩阵验收。参考基线为 Ait 0.3.16 附近的中文界面与使用指南（产品仓库 `66ec138ae`，指南仓库 `823f23a`）。执行时记录实际版本。
+
+想看用户可能在哪一步做出错误判断，可读[用户流程设计评审](UX_REVIEW.md)。[E01 试用到期后继续工作](journeys/E01-trial-return.md)用于探索尚待确认的产品规则，单独记录，不计入下方回归套件。
 
 ## 从哪里开始
 
@@ -12,7 +14,7 @@
 
 ### 准备首轮冒烟
 
-在仓库根目录运行。第一条命令从下表导出 8 项空白 CSV，目标文件已存在时不会覆盖。换成 `core` 或 `full` 可分别生成 39 或 96 项。第二条命令在工作主机创建一份独立 Git 样例并打印父目录，按用例需要重复生成。
+在仓库根目录运行。第一条命令从下表导出 8 项空白 CSV，目标文件已存在时不会覆盖。换成 `core` 或 `full` 可分别生成 39 或 124 项。第二条命令在工作主机创建一份独立 Git 样例并打印父目录，按用例需要重复生成。
 
 ```sh
 python3 tools/prepare.py plan smoke runs/rc1-smoke.csv
@@ -23,10 +25,12 @@ python3 tools/prepare.py fixture
 
 ### 自动运行
 
-[e2e/](e2e/README.md) 用 Playwright 以新用户身份驱动 Linux 桌面版（默认从 ait main 构建），Agent 默认由离线脚本替身扮演。
+[e2e/](e2e/README.md) 用 Playwright 驱动桌面版，也可通过 Chromium 打开同一安装包中的前端，直连临时运行的 `aitd`。默认使用离线 Agent 替身。41 条测试中，源码 CI 运行 33 条，另 8 条需要[专用环境](e2e/LAB.md)。安装包模式还会跳过 4 条依赖 Web Console 的测试。
 
 ```sh
-cd e2e && npm ci && AIT_APP=<构建出的 Ait.bin> xvfb-run -a npx playwright test
+cd e2e && npm ci
+npx playwright install --with-deps --only-shell chromium
+AIT_APP=/path/to/linux-unpacked/Ait.bin xvfb-run -a npx playwright test
 ```
 
 ## 执行矩阵
@@ -35,7 +39,7 @@ cd e2e && npm ci && AIT_APP=<构建出的 Ait.bin> xvfb-run -a npx playwright te
 
 - `mac` / `linux` 为本机 Desktop，`win` 为远端 Windows Desktop，`web` 为托管 Web，`ios` / `android` 为原生 Mobile。
 - `mac→ios→web` 表示一次任务依次由三端接力。单个端名表示主测端，账号授权、工作主机等辅助环境见各用例。“—”表示该层不新增组合。
-- 总计 21 条旅程。审批决定、通知权限、Bot 生命周期分别拆开，共 24 个可独立判定的场景。
+- 总计 30 条回归旅程。审批决定、通知权限、Bot 生命周期分别拆开，共 33 个可独立判定的场景。
 
 | 场景 | 用户目标 | 冒烟 | 核心增补 | 完整增补 | 决定性证据 |
 | --- | --- | --- | --- | --- | --- |
@@ -63,7 +67,16 @@ cd e2e && npm ci && AIT_APP=<构建出的 Ait.bin> xvfb-run -a npx playwright te
 | [J19](journeys/J19-share-revoke.md) | 共享工作区再撤回 | — | mac→web | mac→ios mac→android | 访客权限受限，撤回后无新增访问 |
 | [J20](journeys/J20-switch-account.md) | 退出并换账号 | web | win ios android | — | 新账号看不到原账号私有内容 |
 | [J21](journeys/J21-archive.md) | 取消归档确认，再归档指定工作区 | — | — | mac linux win web ios android | 取消保留修改，确认后不影响其他工作区 |
+| [J22](journeys/J22-edit-queued-message.md) | 运行中改掉排队的下一条指令 | — | — | mac linux win web | 草稿保留，放行后仅执行改过的指令 |
+| [J23](journeys/J23-file-conflict.md) | 编辑中遇到外部修改，保住双方内容 | — | — | mac linux win web | 取消重载保留草稿，合并后两份改动都在 |
+| [J24](journeys/J24-stale-approval.md) | 拿起停在旧审批页的另一台设备 | — | — | mac→ios mac→android mac→web | 旧拒绝仍生效，新请求须独立授权 |
+| [J25](journeys/J25-import-cli-session.md) | 从两段 CLI 历史中找回工作 | — | — | mac linux win web | 原代号和当前目录的文件数字同时匹配 |
+| [J26](journeys/J26-headless-host.md) | 接入无桌面构建机，维护后继续 | — | — | web ios android | 无需重新授权，原工作区可继续写入 |
+| [J27](journeys/J27-peer-delegation.md) | 授权后让另一台主机的 Agent 执行 | — | — | mac→web linux→web | 开启前无委派，开启后 H2 执行一次并回传正确数字 |
+| [J28](journeys/J28-remove-group-member.md) | 移除一名协作者，其他成员继续工作 | — | — | mac→web mac→ios | 离组者失去访问且执行者停止，留组者原终端可用 |
+| [J29](journeys/J29-run-now.md) | 提前手动执行仅运行一次的计划 | — | — | web ios android | 手动执行已计次，原定时间无第二次运行 |
+| [J30](journeys/J30-bot-question.md) | 换设备补答 Bot 执行者的问题 | — | — | mac→ios mac→android web→mac | 原执行者收到一次回答，原对话收到代号和数字 |
 
 ## 维护方式
 
-同一用户目标的不同菜单入口写在同一份文件中。需要重置环境、独立判定的分支另占一行。新增场景时同步更新矩阵、样例条件和证据要求。流程按功能命名，不把某个版本的按钮坐标或内部实现写成契约。
+同一用户目标的不同菜单入口写在同一份文件中。需要重置环境、独立判定的分支另占一行。新增回归场景时同步更新矩阵、样例条件、证据要求和清单测试。流程按功能命名，不把某个版本的按钮坐标或内部实现写成契约。探索场景使用 E 编号，规则确认后再转入 J 系列。

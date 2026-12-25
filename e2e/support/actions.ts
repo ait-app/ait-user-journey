@@ -2,13 +2,22 @@ import { expect, type Page } from "@playwright/test";
 
 // User actions, named and located the way a user sees them: visible labels and roles only.
 
+// The picker drops the "Open this path" subtitle when the exact directory is
+// already a search result. A shortened suggestion shows the full path below it.
+export function directoryButtonName(directory: string) {
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const full = escape(directory);
+  const short = escape(directory.replace(/^\/(?:Users|home)\/[^/]+/, "~"));
+  return new RegExp(`^(?:${full}|${short}\\s*(?:Open this path|${full}))$`);
+}
+
 export async function addProjectBySearch(window: Page, directory: string) {
   await window.getByRole("button", { name: "Add project", exact: true }).first().click();
   const dialog = window.getByRole("dialog");
   await dialog.getByRole("button", { name: /^Search for directory/ }).click();
   await dialog.getByRole("textbox", { name: /Search directories/ }).fill(directory);
   // The path may be shown relative to the account's home (~/...).
-  const option = dialog.getByRole("button", { name: /Open this path$/ });
+  const option = dialog.getByRole("button", { name: directoryButtonName(directory) });
   await expect(option).toHaveCount(1);
   await expect(option).toContainText(directory.split("/").slice(-2).join("/"));
   await option.click();
@@ -94,9 +103,12 @@ let commands = 0;
 export async function runInTerminal(window: Page, command: string) {
   const id = `${Date.now().toString(36)}${(commands += 1)}`;
   const screen = terminalScreen(window);
+  await expect(screen).toContainText(/\S/, { timeout: 60_000 });
   // Focus the terminal the way a user does, by clicking into it.
   await window.locator(".xterm:visible").last().click({ position: { x: 40, y: 20 } });
-  await window.keyboard.type(`echo BEGIN-${id}; ${command}; echo END-${id}-$?\n`);
+  // Paste the line as a unit, then submit it. Avoid flooding a remote connection with per-key events.
+  await window.keyboard.insertText(`echo BEGIN-${id}; ${command}; echo END-${id}-$?`);
+  await window.keyboard.press("Enter");
   const end = new RegExp(`\\nEND-${id}-(\\d+)`);
   let text = "";
   await expect
@@ -117,7 +129,8 @@ export async function runInTerminal(window: Page, command: string) {
 /** In an open workspace: New tab → Terminal. */
 export async function openTerminalTab(window: Page) {
   // A restored tab can also be titled "New tab"; the menu button is the one that expands.
-  await window.getByRole("button", { name: "New tab", expanded: false }).click();
+  // The Explorer sidebar can have its own New tab button after the main workspace.
+  await window.getByRole("button", { name: "New tab", expanded: false }).first().click();
   await window.getByRole("menuitem", { name: /^Terminal\b/ }).click();
   await expect(terminalScreen(window)).toBeVisible({ timeout: 60_000 });
 }
@@ -137,7 +150,8 @@ export async function openWorkspaceSettings(window: Page) {
   // The workspace has one settings tab; the menu offers it only while it is closed.
   const tab = window.getByRole("button", { name: "Workspace settings", exact: true });
   if (await tab.isVisible()) return tab.click();
-  await window.getByRole("button", { name: "New tab", expanded: false }).click();
+  // The Explorer sidebar can have its own New tab button after the main workspace.
+  await window.getByRole("button", { name: "New tab", expanded: false }).first().click();
   await window.getByRole("menuitem", { name: /^Workspace settings/ }).click();
 }
 
@@ -218,4 +232,29 @@ export async function countBotTasks(window: Page, title: string) {
   const count = await botTaskRow(window, title).count();
   await window.keyboard.press("Escape");
   return count;
+}
+
+export async function appendFromTerminal(page: Page, marker: string, line: string) {
+  expect(marker).toMatch(/^\d{8}$/);
+  expect(line).toMatch(/^[a-zA-Z0-9-]+$/);
+  expect(await runInTerminal(page, "cat marker.txt")).toEqual({ code: 0, output: marker });
+  expect(await runInTerminal(page, `echo ${line} >> status.txt`)).toEqual({ code: 0, output: "" });
+}
+
+export async function fileEditor(page: Page, name: string, content: string) {
+  const show = page.getByRole("button", { name: "Open Explorer sidebar" });
+  const files = page.getByRole("button", { name: "Browse workspace files" });
+  await expect(show.or(files).first()).toBeVisible();
+  if (await show.isVisible()) await show.click();
+  await files.click();
+  // The tree follows the conversation, which can also link to the file.
+  await expect(page.getByRole("button", { name: "Refresh files", exact: true })).toBeVisible();
+  await page.getByText(name, { exact: true }).filter({ visible: true }).last().click();
+  const editor = page.getByRole("textbox").filter({ hasText: content });
+  await expect(editor).toBeVisible();
+  return editor;
+}
+
+export function statusEditor(page: Page) {
+  return fileEditor(page, "status.txt", "pending");
 }

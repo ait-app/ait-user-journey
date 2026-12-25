@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, test } from "../support/ait";
+import { expect, TEMP_ROOT, test } from "../support/ait";
 import { launchTerminalWorkspace, runInTerminal } from "../support/actions";
 
 // A public repository the journeys can always read. Its expected branch, commit and file are
@@ -11,7 +10,7 @@ const REPOSITORY = process.env.AIT_JOURNEY_CLONE_REPO ?? "https://github.com/ait
 const NAME = path.basename(REPOSITORY, ".git");
 
 function remoteFacts() {
-  const reference = mkdtempSync(path.join(tmpdir(), "ait-journey-reference-"));
+  const reference = mkdtempSync(path.join(TEMP_ROOT, "ait-journey-reference-"));
   execFileSync("git", ["clone", "--quiet", "--depth", "1", REPOSITORY, reference]);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: reference }).toString().trim();
   return {
@@ -25,7 +24,7 @@ function remoteFacts() {
 // the clone lands once at the chosen place.
 test("J11 从 GitHub 克隆并避开已有目录", async ({ user }) => {
   const expected = remoteFacts();
-  const root = mkdtempSync(path.join(tmpdir(), "ait-journey-clone-"));
+  const root = mkdtempSync(path.join(TEMP_ROOT, "ait-journey-clone-"));
   const P = path.join(root, "P");
   const Q = path.join(root, "Q");
   mkdirSync(path.join(P, NAME), { recursive: true });
@@ -37,7 +36,9 @@ test("J11 从 GitHub 克隆并避开已有目录", async ({ user }) => {
   await test.step("1 添加项目 → 从 GitHub 克隆，输入 HTTPS 地址，看到仓库名和目标位置选择", async () => {
     await window.getByRole("button", { name: "Add project", exact: true }).first().click();
     await dialog.getByRole("button", { name: /^Clone from GitHub/ }).click();
-    await window.keyboard.type(REPOSITORY);
+    const url = dialog.getByRole("textbox");
+    await url.fill(REPOSITORY);
+    await expect(url).toHaveValue(REPOSITORY);
     await dialog.getByRole("button", { name: /Clone this repository URL$/ }).click();
     await expect(dialog).toContainText("Choose destination");
     await expect(dialog.getByRole("button", { name: new RegExp(`/${NAME} Parent directory`) }).first()).toBeVisible();

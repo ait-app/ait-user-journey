@@ -4,7 +4,7 @@
 Ait starts it as `codex app-server` and talks JSON-RPC over stdio, as with the real CLI. Its
 "model" follows the journey prompts: it reads files the prompt names, remembers the last number
 it reported, and asks for approval before writing a file. Only the workspace files it touches and
-the replies Ait shows are checked by the journeys; its request log is for debugging the stand-in.
+the replies Ait shows are checked by the journeys. Never log injected MCP credentials.
 """
 import json
 import os
@@ -21,7 +21,6 @@ if len(sys.argv) > 1 and sys.argv[1] in ("--version", "-V"):
 
 STATE = Path(os.environ.get("AIT_JOURNEY_AGENT_STATE", Path.home() / ".ait-journey-agent"))
 STATE.mkdir(parents=True, exist_ok=True)
-LOG = STATE / "requests.jsonl"
 ASKS_BEFORE_WRITES = os.environ.get("AIT_JOURNEY_AGENT_ASKS", "1") != "0"
 MODEL = {"id": "journey-model", "model": "journey-model", "displayName": "Journey model",
          "isDefault": True, "hidden": False, "description": "Scripted stand-in model",
@@ -178,12 +177,37 @@ def report(agent, turn):
     else:
         found = re.search(r"的内容是：(\d+)", activity) or re.search(r"命令输出：([^\"]*)", activity)
         reply = (f"Agent {agent} 汇报：{found.group(0)}" if found else f"Agent {agent} 已结束，没有找到它的汇报。")
+        title = load(current)["memory"].get("delegated", {}).get(agent, "")
+        if title.startswith("J17-"):
+            reply = f"{title} {reply}"
     if pending and pending.get("turn") == turn:
         finish(reply)
 
 
 FILE = re.compile(r"[\w./-]+\.(?:txt|md|sh|json|py|ts|js)")
 NUMBER = re.compile(r"\d{4,}")
+
+
+def on_peer(alias, title, turn):
+    """Report actual MCP operations in the same visible form as Codex."""
+    import peer_tools
+
+    def call(name, arguments):
+        item = {"type": "mcpToolCall", "id": str(uuid.uuid4()), "server": "ait",
+                "tool": name, "arguments": arguments, "status": "inProgress"}
+        params = {"threadId": current, "turnId": turn, "item": item}
+        emit({"method": "item/started", "params": params})
+        value = mcp(name, arguments)
+        item.update(status="completed", result={"content": [{"type": "text", "text": json.dumps(value)}]})
+        emit({"method": "item/completed", "params": params})
+        return value
+
+    try:
+        reply = peer_tools.delegate(call, alias, title, "codex/" + MODEL["id"])
+    except Exception as error:
+        reply = "远端工具调用未完成 " + type(error).__name__
+    if pending and pending.get("turn") == turn:
+        finish(reply)
 
 
 def respond(text):
@@ -193,6 +217,31 @@ def respond(text):
     memory = thread["memory"]
     names = FILE.findall(text)
     lowered = text.lower()
+
+    if os.environ.get("AIT_JOURNEY_PEER") == "1":
+        assignment = re.search(r"任务 ((?:ON|OFF)-[a-z0-9]+)。请先用 Ait 查看 ([a-zA-Z0-9-]+) 是否接受调用", text)
+        if assignment:
+            if not MCP.get("url"):
+                return "请先启用 Ait 工具"
+            title, alias = assignment.groups()
+            threading.Thread(target=on_peer, args=(alias, title, pending["turn"]), daemon=True).start()
+            return None
+
+    if os.environ.get("AIT_JOURNEY_BOT") == "1":
+        import bot_tools
+        try:
+            reply = bot_tools.respond(mcp, text, cwd)
+        except Exception as error:
+            return "Bot tool failed: " + type(error).__name__
+        if reply is not None:
+            return reply
+
+    code = re.search(r"交付代号是 ([A-Z0-9-]+)", text)
+    if code:
+        memory["code"] = code.group(1)
+        return "已记录"
+    if "交付代号" in text and "marker.txt" in names and memory.get("code"):
+        return f"{memory['code']} {(cwd / 'marker.txt').read_text().strip()}"
 
     acknowledge = re.search(r"回复收到\s*([\w-]+)", text)
     if acknowledge:
@@ -323,6 +372,10 @@ def handle(message):
         result = {"account": {"type": "apiKey"}, "requiresOpenaiAuth": False}
     elif method == "account/rateLimits/read":
         result = {"rateLimits": {"primary": {"usedPercent": 1, "resetsAt": int(time.time()) + 3600}}}
+    elif method == "thread/timeline/list":
+        # This CLI implements history via thread/read with includeTurns.
+        emit({"id": message["id"], "error": {"code": -32601, "message": "Method not found"}})
+        return
     elif method == "thread/list":
         sessions = [metadata(path.stem[len("thread-"):]) for path in STATE.glob("thread-*.json")]
         sessions.sort(key=lambda entry: entry["updatedAt"], reverse=True)
@@ -382,6 +435,4 @@ for line in sys.stdin:
         message = json.loads(line)
     except json.JSONDecodeError:
         continue
-    with LOG.open("a") as log:
-        log.write(json.dumps({"pid": os.getpid(), **message}, ensure_ascii=False) + "\n")
     handle(message)
